@@ -1,0 +1,433 @@
+// A self is a number, an origin and a history that only grows: a line that does not follow the one before is said, a fork
+// is another self, and one that was given comes back only where it went on from what is here.
+import std;
+import nlohmann.json;
+import luban.sha.sha256;
+import luban.agentsys.base;
+import luban.agentsys.books;
+import luban.agentsys.home;
+import luban.agentsys.memory;
+import luban.agentsys.self;
+import luban.agentsys.skills;
+import luban.agentsys.test;
+import mcpplibs.mtest;
+
+using namespace mcpplibs::mtest;
+using namespace luban::agentsys;
+namespace fs = std::filesystem;
+
+namespace {
+
+// One system, with its agents, `dev` among them.
+struct Machine {
+    explicit Machine(std::string_view called) : home {temp_dir() / called} { fs::create_directories(home.agent("dev")); }
+
+    Home             home;
+    FakeSystem system;
+    Selves           selves {home, system};
+    Books            books {selves};
+
+    fs::path history(std::string_view agent = "dev") const { return home.self(agent) / "history"; }
+    void     learn(std::string how, std::string about = "git", bool is_private = false, std::string who = "dev") {
+        const auto said = books.ask("remember", {{"who", who}, {"how", how}, {"about", {about}}, {"private", is_private}});
+        expect(said.has_value()) << how;
+    }
+};
+
+template <class T>
+std::string why(const Result<T>& result) { return result ? std::string{} : text_of(result.error()); }
+
+std::string content(const fs::path& file) { return read_file(file)->value_or("nothing"); }
+void        write(const fs::path& file, std::string_view text) { expect(write_file(file, text).has_value()) << file.string(); }
+
+std::vector<std::string> lines_of(const fs::path& file) {
+    std::vector<std::string> out;
+    for (const auto part : content(file) | std::views::split('\n')) out.emplace_back(std::string_view{part});
+    if (!out.empty() && out.back().empty()) out.pop_back();
+    return out;
+}
+void write_lines(const fs::path& file, const std::vector<std::string>& lines) {
+    std::string text;
+    for (const auto& line : lines) text += line + "\n";
+    write(file, text);
+}
+
+std::vector<std::string> said(const Self& self) {
+    return self.history | std::views::transform(&Entry::what) | std::ranges::to<std::vector>();
+}
+
+std::vector<std::string> lessons_of(const fs::path& memory) {
+    const auto book = parse_book(content(memory));
+    if (!book) return {};
+    return book->lessons | std::views::transform(&Lesson::how) | std::ranges::to<std::vector>();
+}
+
+void give_dev_a_skill(Machine& m, std::string name, std::string description, std::string run = "#!/bin/sh\necho hello\n") {
+    const auto made = make_skill(m.home.skills("dev"), {.name = std::move(name), .description = std::move(description), .how = "Do it.", .toml = {}, .run = std::move(run), .check = {}});
+    expect(made.has_value()) << (made ? "" : text_of(made.error()));
+}
+
+// Nothing is left beside the agents of what was being built.
+bool no_leftovers(const Home& home) {
+    std::error_code none;
+    for (const auto& one : fs::directory_iterator{home.agents(), none})
+        if (one.path().filename().string().starts_with('.')) return false;
+    return true;
+}
+
+using Words = std::vector<std::string>;
+
+}  // namespace
+
+// ── a self ───────────────────────────────────────────────────────────
+
+UTest Self__OneIsMadeWhenItIsFirstAskedFor{"Self.OneIsMadeWhenItIsFirstAskedFor", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine    m {"a"};
+    const auto self = m.selves.of("dev");
+    expect(fatal(self.has_value())) << why(self);
+    expect(eq(self->number.size(), 32uz) && self->number.find_first_not_of("0123456789abcdef") == std::string::npos);
+    expect(eq(self->origin, "made") && eq(self->by, "system") && self->when > 0);
+    expect(eq(said(*self), Words{"made"}) && eq(self->name(), "dev"));
+    const auto again = m.selves.of("dev", "owner");
+    expect(fatal(again.has_value()));
+    expect(eq(again->number, self->number) && eq(again->tip, self->tip) && eq(again->by, "system"));
+
+    const auto admin = m.selves.of("admin", "owner");    // there without a file
+    expect(fatal(admin.has_value())) << why(admin);
+    expect(eq(admin->by, "owner") && admin->number != self->number);
+    expect(!m.selves.of("nobody").has_value() && !fs::exists(m.home.agent("nobody")));
+    expect(!m.selves.of("Not one").has_value() && !m.selves.of("..").has_value());
+}};
+
+UTest Self__EachLineSaysWhichOneItFollows{"Self.EachLineSaysWhichOneItFollows", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine m {"a"};
+    expect(m.selves.add("dev", Entry::Kind::meaning, "learnt", {{"lesson", 1}}).has_value());
+    expect(m.selves.add("dev", Entry::Kind::fact, "restored", Json::object()).has_value());
+    const auto head  = content(m.home.self("dev") / "self.json");
+    const auto lines = lines_of(m.history());
+    expect(fatal(eq(lines.size(), 3uz)));
+    // As docs/self.md says it, so that another could write it.
+    expect(eq(Json::parse(lines[0])["before"].get<std::string>(), luban::sha256::hex(nlohmann::json::parse(head).dump())));
+    expect(eq(Json::parse(lines[1])["before"].get<std::string>(), luban::sha256::hex(lines[0])));
+    expect(eq(Json::parse(lines[2])["before"].get<std::string>(), luban::sha256::hex(lines[1])));
+    expect(eq(Json::parse(lines[1])["n"].get<int>(), 2) && eq(Json::parse(lines[1])["kind"].get<std::string>(), "meaning"));
+    const auto self = read_self(head, content(m.history()));
+    expect(fatal(self.has_value())) << why(self);
+    expect(eq(self->tip, luban::sha256::hex(lines[2])) && eq(said(*self), (Words{"made", "learnt", "restored"})));
+    expect(!m.selves.add("dev", Entry::Kind::fact, "", Json::object()).has_value());
+    expect(!m.selves.add("dev", Entry::Kind::fact, "skill", "no object").has_value());
+    expect(eq(lines_of(m.history()).size(), 3uz));
+}};
+
+UTest Self__AChangedLineIsSaid{"Self.AChangedLineIsSaid", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine m {"a"};
+    m.learn("fetch first");
+    m.learn("never force");
+    const auto whole = lines_of(m.history());
+    expect(fatal(eq(whole.size(), 3uz)));
+    auto changed = whole;
+    changed[1].replace(changed[1].find("learnt"), 6, "forgot");
+    write_lines(m.history(), changed);
+    expect(why(m.selves.of("dev")).contains("history line 3 does not follow from line 2")) << why(m.selves.of("dev"));
+    // Nothing is added to what was changed.
+    expect(!m.selves.add("dev", Entry::Kind::meaning, "learnt", {{"lesson", 9}}).has_value());
+    expect(eq(lines_of(m.history()), changed));
+    expect(!m.books.ask("remember", {{"who", "dev"}, {"how", "and this"}}).has_value());
+    expect(eq(lessons_of(m.home.memory("dev")), (Words{"fetch first", "never force"}))) << "nor learnt";
+
+    write_lines(m.history(), whole);
+    expect(m.selves.of("dev").has_value());
+    auto head = content(m.home.self("dev") / "self.json");
+    head.replace(head.find("system"), 6, "owners");
+    write(m.home.self("dev") / "self.json", head);
+    expect(why(m.selves.of("dev")).contains("history line 1 does not follow from self.json")) << why(m.selves.of("dev"));
+    write(m.home.self("dev") / "self.json", "{}");
+    expect(!m.selves.of("dev").has_value());
+    fs::remove(m.home.self("dev") / "self.json");
+    expect(why(m.selves.of("dev")).contains("self.json is not there")) << "what was a self is not made anew";
+}};
+
+UTest Self__ARemovedLineIsSaid{"Self.ARemovedLineIsSaid", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine m {"a"};
+    m.learn("fetch first");
+    m.learn("never force");
+    auto lines = lines_of(m.history());
+    expect(fatal(eq(lines.size(), 3uz)));
+    lines.erase(lines.begin() + 1);
+    write_lines(m.history(), lines);
+    expect(why(m.selves.of("dev")).contains("history line 2 does not follow")) << why(m.selves.of("dev"));
+    lines.erase(lines.begin());
+    write_lines(m.history(), lines);
+    expect(why(m.selves.of("dev")).contains("history line 1 does not follow"));
+    write(m.history(), "");
+    expect(why(m.selves.of("dev")).contains("has no line"));
+}};
+
+UTest Self__AnInsertedLineIsSaid{"Self.AnInsertedLineIsSaid", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine m {"a"};
+    m.learn("fetch first");
+    m.learn("never force");
+    const auto whole = lines_of(m.history());
+    expect(fatal(eq(whole.size(), 3uz)));
+    auto lines = whole;
+    lines.insert(lines.begin() + 2, lines[1]);
+    write_lines(m.history(), lines);
+    expect(why(m.selves.of("dev")).contains("history line 3 does not follow")) << why(m.selves.of("dev"));
+    lines    = whole;
+    lines.insert(lines.begin() + 1, "");
+    write_lines(m.history(), lines);
+    expect(why(m.selves.of("dev")).contains("history line 2 does not read")) << why(m.selves.of("dev"));
+}};
+
+UTest Self__ALineThatWasNeverFinishedIsDropped{"Self.ALineThatWasNeverFinishedIsDropped", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine m {"a"};
+    m.learn("fetch first");
+    const auto whole = content(m.history());
+    write(m.history(), whole + "{\"n\":3,\"before\":\"ab");
+    const auto self = m.selves.of("dev");
+    expect(fatal(self.has_value())) << why(self);
+    expect(eq(self->history.size(), 2uz));
+    m.learn("never force");
+    const auto after = content(m.history());
+    expect(after.starts_with(whole) && after.ends_with("}\n") && !after.contains("\"ab"));
+    const auto read = m.selves.of("dev");
+    expect(fatal(read.has_value())) << why(read);
+    expect(eq(read->history.size(), 3uz));
+}};
+
+UTest Self__ThreadsAddOneAfterAnother{"Self.ThreadsAddOneAfterAnother", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine m {"a"};
+    expect(m.selves.of("dev").has_value());
+    std::atomic<int> failed {0};
+    {
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 8; ++t)
+            threads.emplace_back([&, t] {
+                for (int i = 0; i < 20; ++i)
+                    if (!m.selves.add("dev", Entry::Kind::fact, "began", {{"run", t * 100 + i}})) ++failed;
+            });
+    }
+    expect(eq(failed.load(), 0));
+    const auto self = m.selves.of("dev");
+    expect(fatal(self.has_value())) << why(self);
+    expect(eq(self->history.size(), 161uz));
+}};
+
+UTest Self__NothingSecretGetsIntoAHistory{"Self.NothingSecretGetsIntoAHistory", tag{"self"}, clause{"AGENTS-SELF"}, [] {
+    Machine m {"a"};
+    expect(m.selves.of("dev", "sk-of-the-maker").has_value());
+    expect(m.selves.add("dev", Entry::Kind::meaning, "said sk-0123456789", {{"note", "it is sk-abcdefghij"}, {"all", {"sk-klmnopqrst"}}}).has_value());
+    const auto text = content(m.history()) + content(m.home.self("dev") / "self.json");
+    expect(!text.contains("sk-")) << text;
+    expect(text.contains("it is <secret>") && text.contains("said <secret>"));
+}};
+
+// ── a fork ───────────────────────────────────────────────────────────
+
+UTest Fork__IsAnotherSelfFromWhereItsParentHadCome{"Fork.IsAnotherSelfFromWhereItsParentHadCome", tag{"self"}, clause{"AGENTS-FORK"}, [] {
+    Machine m {"a"};
+    m.learn("fetch first");
+    give_dev_a_skill(m, "tag", "Tag a release.");
+    const auto parent = m.selves.of("dev");
+    expect(fatal(parent.has_value()));
+    const auto child = m.selves.fork("dev", "dev2", {}, "owner");
+    expect(fatal(child.has_value())) << why(child);
+    expect(eq(child->origin, "forked") && child->number != parent->number && eq(child->by, "owner"));
+    expect(eq(child->parent, parent->number) && eq(child->parent_tip, parent->tip));
+    expect(eq(said(*child), Words{"made"}) && eq(child->name(), "dev2"));
+    expect(!fs::exists(m.home.memory("dev2")) && !fs::exists(m.home.skills("dev2"))) << "nothing goes unless it is said";
+    const auto after = m.selves.of("dev");
+    expect(fatal(after.has_value()));
+    expect(fatal(eq(after->history.back().what, "forked")));
+    expect(eq(after->history.back().with["name"].get<std::string>(), "dev2") && eq(after->history.back().with["number"].get<std::string>(), child->number));
+    expect(eq(after->history.back().before, parent->tip) && no_leftovers(m.home));
+}};
+
+UTest Fork__TakesWhatIsSaidAndNothingPrivate{"Fork.TakesWhatIsSaidAndNothingPrivate", tag{"self"}, clause{"AGENTS-FORK"}, [] {
+    Machine m {"a"};
+    m.learn("fetch before a rebase", "git");
+    m.learn("sign the tag", "release");
+    m.learn("the key of git is in the drawer", "git", true);
+    give_dev_a_skill(m, "tag", "Tag a release with git.");
+    give_dev_a_skill(m, "paint", "Paint a wall.");
+    const auto met = m.books.ask("met", {{"who", "dev"}, {"print", "problem-0123456789ab"}, {"what", "it failed"}});
+    expect(met.has_value() && m.books.ask("rested", {{"who", "dev"}}).has_value());
+    expect(m.books.ask("met", {{"who", "dev"}, {"print", "problem-ffffffffffff"}, {"what", "in hand"}}).has_value());
+
+    const auto all = m.selves.fork("dev", "all", {.all = true, .words = {}}, "owner");
+    expect(fatal(all.has_value())) << why(all);
+    expect(eq(lessons_of(m.home.memory("all")), (Words{"fetch before a rebase", "sign the tag"})));
+    const auto book = parse_book(content(m.home.memory("all")));
+    expect(fatal(book.has_value()));
+    expect(fatal(eq(book->cases.size(), 1uz))) << "not the one the parent has in hand";
+    expect(book->cases[0].judged && eq(book->last, 5u));
+    expect(eq(skills_in(m.home.skills("all")), (Words{"paint", "tag"})));
+    const auto recipe = content(recipe_in(m.home.skills("all"), "tag"));
+    expect(recipe.contains(std::filesystem::absolute(m.home.skills("all") / "tag").generic_string())) << recipe;
+
+    const auto some = m.selves.fork("dev", "some", {.all = false, .words = {"git"}}, "owner");
+    expect(fatal(some.has_value())) << why(some);
+    expect(eq(lessons_of(m.home.memory("some")), Words{"fetch before a rebase"}));
+    expect(eq(skills_in(m.home.skills("some")), Words{"tag"}));
+    expect(!content(m.home.memory("some")).contains("drawer") && !content(m.home.memory("all")).contains("drawer"));
+    expect(parse_book(content(m.home.memory("some")))->cases.empty() && no_leftovers(m.home));
+}};
+
+UTest Fork__WritesOverNothingOfAnother{"Fork.WritesOverNothingOfAnother", tag{"self"}, clause{"AGENTS-FORK"}, [] {
+    Machine m {"a"};
+    m.learn("fetch first");
+    m.learn("its own", "x", false, "other");
+    expect(!m.selves.fork("dev", "dev", {}, "owner").has_value());
+    expect(!m.selves.fork("dev", "other", {}, "owner").has_value());
+    expect(!m.selves.fork("nobody", "new", {}, "owner").has_value() && !m.selves.fork("dev", "No name", {}, "owner").has_value());
+    expect(eq(lessons_of(m.home.memory("other")), Words{"its own"}));
+    // What a person wrote for the new one stays.
+    write(m.home.definition("new"), "purpose = \"new\"\n");
+    write(m.home.work("new") / "notes", "n");
+    const auto child = m.selves.fork("dev", "new", {.all = true, .words = {}}, "owner");
+    expect(fatal(child.has_value())) << why(child);
+    expect(eq(content(m.home.definition("new")), "purpose = \"new\"\n") && eq(content(m.home.work("new") / "notes"), "n"));
+    expect(no_leftovers(m.home));
+}};
+
+// ── given and brought ────────────────────────────────────────────────
+
+UTest Carry__ASelfIsGivenWholeWithNothingSecretAdded{"Carry.ASelfIsGivenWholeWithNothingSecretAdded", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine m {"a"};
+    m.system.hiding = [](std::string_view text) { return std::string{text}; };    // kept before it was known to be one
+    m.learn("the key is sk-0123456789");
+    m.learn("only mine", "x", true);
+    give_dev_a_skill(m, "tag", "Tag a release.", "#!/bin/sh\nKEY=sk-abcdefghij\n");
+    m.system.hiding = without_keys;
+    write(m.home.definition("dev"), "purpose = \"release with sk-klmnopqrst\"\n");
+
+    const fs::path out = temp_dir() / "given";
+    const auto     done = m.selves.give("dev", out);
+    expect(fatal(done.has_value())) << why(done);
+    expect(eq(content(out / "self.json"), content(m.home.self("dev") / "self.json")) && eq(content(out / "history"), content(m.history())));
+    expect(eq(lessons_of(out / "memory.json"), (Words{"the key is <secret>", "only mine"}))) << "a self goes whole, what is private as well";
+    expect(eq(content(out / "skills/tag/run"), "#!/bin/sh\nKEY=<secret>\n") && content(out / "skills/tag/SKILL.md").contains("Tag a release."));
+    expect(eq(content(out / "agent.toml"), "purpose = \"release with <secret>\"\n"));
+    expect(!fs::exists(out / "home") && !fs::exists(out / "work"));
+    expect(fatal(!m.system.noted.empty()));
+    expect(eq(m.system.noted.back()["what"].get<std::string>(), "self given"));
+
+    expect(!m.selves.give("dev", out).has_value()) << "into what is empty or not there";
+    write(temp_dir() / "a-file", "x");
+    expect(!m.selves.give("dev", temp_dir() / "a-file").has_value() && !m.selves.give("nobody", temp_dir() / "none").has_value());
+    fs::create_directories(temp_dir() / "empty");
+    expect(m.selves.give("dev", temp_dir() / "empty").has_value());
+}};
+
+UTest Carry__WhereItIsNotItIsPutDownAsItWas{"Carry.WhereItIsNotItIsPutDownAsItWas", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    a.learn("fetch first");
+    give_dev_a_skill(a, "tag", "Tag a release.");
+    write(a.home.definition("dev"), "purpose = \"release\"\n");
+    const fs::path out = temp_dir() / "given";
+    expect(fatal(a.selves.give("dev", out).has_value()));
+
+    Machine    b {"b"};
+    const auto name = b.selves.bring(out, "owner");
+    expect(fatal(name.has_value())) << why(name);
+    expect(eq(*name, "dev"));
+    expect(eq(content(b.history()), content(a.history())) && eq(content(b.home.self("dev") / "self.json"), content(a.home.self("dev") / "self.json")));
+    expect(eq(lessons_of(b.home.memory("dev")), Words{"fetch first"}) && eq(content(b.home.definition("dev")), "purpose = \"release\"\n"));
+    expect(eq(skills_in(b.home.skills("dev")), Words{"tag"}));
+    expect(content(recipe_in(b.home.skills("dev"), "tag")).contains(std::filesystem::absolute(b.home.skills("dev") / "tag").generic_string()));
+    expect(fatal(!b.system.noted.empty()));
+    expect(eq(b.system.noted.back()["by"].get<std::string>(), "owner"));
+    expect(b.selves.of("dev").has_value() && no_leftovers(b.home));
+}};
+
+UTest Carry__WhatWentOnFromHereReplaces{"Carry.WhatWentOnFromHereReplaces", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    Machine b {"b"};
+    a.learn("fetch first");
+    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    expect(fatal(b.selves.bring(temp_dir() / "one", "owner").has_value()));
+    b.learn("never force");
+    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
+
+    // Here its body has files of its own, and a person wrote of it: they stay.
+    write(a.home.definition("dev"), "purpose = \"here\"\n");
+    write(a.home.agent("dev") / "home/profile", "p");
+    write(a.home.work("dev") / "notes", "n");
+    const auto name = a.selves.bring(temp_dir() / "two", "owner");
+    expect(fatal(name.has_value())) << why(name);
+    expect(eq(content(a.history()), content(b.history())));
+    expect(eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "never force"})));
+    expect(eq(content(a.home.definition("dev")), "purpose = \"here\"\n"));
+    expect(eq(content(a.home.agent("dev") / "home/profile"), "p") && eq(content(a.home.work("dev") / "notes"), "n") && no_leftovers(a.home));
+    expect(a.selves.bring(temp_dir() / "two", "owner").has_value()) << "what ends where this one does goes on from it";
+}};
+
+UTest Carry__WhatWentItsOwnWayIsRefused{"Carry.WhatWentItsOwnWayIsRefused", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    Machine b {"b"};
+    a.learn("fetch first");
+    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    expect(fatal(b.selves.bring(temp_dir() / "one", "owner").has_value()));
+    a.learn("learnt here");
+    b.learn("learnt there");
+    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
+    const auto before = content(a.history());
+    const auto forked = a.selves.bring(temp_dir() / "two", "owner");
+    expect(!forked.has_value() && why(forked).contains("both went their own way")) << why(forked);
+    const auto older = a.selves.bring(temp_dir() / "one", "owner");
+    expect(!older.has_value()) << "nor does one that is behind";
+    expect(eq(content(a.history()), before) && eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "learnt here"})) && no_leftovers(a.home));
+}};
+
+UTest Carry__ANameIsNotTakenFromAnother{"Carry.ANameIsNotTakenFromAnother", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    Machine b {"b"};
+    a.learn("of a");
+    b.learn("of b");
+    expect(fatal(a.selves.give("dev", temp_dir() / "given").has_value()));
+    const auto own = content(b.history());
+    expect(!b.selves.bring(temp_dir() / "given", "owner").has_value()) << "that name is another's";
+    b.learn("only memory", "x", false, "kept");
+    fs::remove_all(b.home.self("kept"));
+    expect(!b.selves.bring(temp_dir() / "given", "owner", "kept").has_value()) << "nor is what was learnt written over";
+
+    const auto name = b.selves.bring(temp_dir() / "given", "owner", "dev2");
+    expect(fatal(name.has_value())) << why(name);
+    expect(eq(*name, "dev2") && eq(content(b.history()), own));
+    const auto self = b.selves.of("dev2");
+    expect(fatal(self.has_value())) << why(self);
+    expect(eq(self->number, a.selves.of("dev")->number) && eq(self->name(), "dev2"));
+    expect(eq(self->history.back().what, "renamed") && eq(self->history.back().with["was"].get<std::string>(), "dev"));
+    expect(!b.selves.bring(temp_dir() / "given", "owner", "dev3").has_value() && !fs::exists(b.home.agent("dev3"))) << "one number, one name";
+    // Back where it came from, it has gone on, and keeps the name it has there.
+    expect(fatal(b.selves.give("dev2", temp_dir() / "back").has_value()));
+    const auto back = a.selves.bring(temp_dir() / "back", "owner");
+    expect(fatal(back.has_value())) << why(back);
+    expect(eq(*back, "dev") && !fs::exists(a.home.agent("dev2")));
+}};
+
+UTest Carry__NothingIsPutWhereWhatIsBroughtDoesNotHold{"Carry.NothingIsPutWhereWhatIsBroughtDoesNotHold", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    a.learn("fetch first");
+    a.learn("never force");
+    give_dev_a_skill(a, "tag", "Tag a release.");
+    const fs::path out = temp_dir() / "given";
+    expect(fatal(a.selves.give("dev", out).has_value()));
+    Machine    b {"b"};
+    const auto whole = lines_of(out / "history");
+    auto       lines = whole;
+    lines.erase(lines.begin() + 1);
+    write_lines(out / "history", lines);
+    const auto broken = b.selves.bring(out, "owner");
+    expect(!broken.has_value() && why(broken).contains("history line 2")) << why(broken);
+    write_lines(out / "history", whole);
+    write(out / "memory.json", "not a book");
+    expect(!b.selves.bring(out, "owner").has_value());
+    fs::remove(out / "memory.json");
+    write(out / "skills/stray", "a file");
+    expect(!b.selves.bring(out, "owner").has_value()) << "nothing is left behind unsaid";
+    fs::remove(out / "skills/stray");
+    expect(!b.selves.bring(temp_dir() / "nothing", "owner").has_value() && !b.selves.bring(out, "owner", "No name").has_value());
+    expect(!fs::exists(b.home.self("dev")) && !fs::exists(b.home.memory("dev")) && no_leftovers(b.home));
+    expect(b.selves.bring(out, "owner").has_value());
+}};

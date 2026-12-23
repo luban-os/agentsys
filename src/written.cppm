@@ -22,6 +22,7 @@ public:
     std::vector<std::string> names() const;    // all there are
     std::optional<std::string>               word(std::string_view name);     // never an empty one
     std::optional<std::vector<std::string>>  words(std::string_view name);
+    std::optional<std::vector<std::string>>  words_or_word(std::string_view name);    // one word is a list of one
     std::optional<std::chrono::seconds>      time(std::string_view name);     // `90s`, `30m`, `2h`, `3d`
     // One of the words given, as its position among them.
     std::optional<std::size_t>               one_of(std::string_view name, std::span<const std::string_view> all);
@@ -150,6 +151,12 @@ std::optional<std::vector<std::string>> Written::words(std::string_view name) {
     if (list && out.size() == list->size()) return out;
     say(name, "is not a list of words");
     return std::nullopt;
+}
+
+std::optional<std::vector<std::string>> Written::words_or_word(std::string_view name) {
+    const auto* n = node(name);
+    if (!n || !n->is_string()) return words(name);
+    return word(name).transform([](std::string one) { return std::vector{std::move(one)}; });
 }
 
 bool Written::is(std::string_view name, std::string_view word) {
