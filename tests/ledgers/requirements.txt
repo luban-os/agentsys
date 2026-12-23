@@ -4,3 +4,15 @@
 AGENTS-IDENTITY
 # what does not read says where, and changes nothing
 AGENTS-DEFINITION-READS
+# a self has a number, an origin and a history that is only added to; a line that does not follow is said
+AGENTS-SELF
+# a fork is another self, from where its parent had come, with what is passed and nothing private
+AGENTS-FORK
+# a self is given whole, with nothing secret added, and replaces one here only where it goes on from it
+AGENTS-CARRY
+# what was learnt is found again by rules; what is private stays, and what does not read is not written over
+AGENTS-MEMORY
+# a skill says when and what for, stands by what it has done, and is put in place whole or not at all
+AGENTS-SKILLS
+# a problem met again is known, and whether it was solved is told by whether it came again
+AGENTS-LEARNING

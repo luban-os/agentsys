@@ -1,0 +1,17 @@
+# What the tests of this repository share: a system of their own (luban.agentsys.system), which starts and
+# judges nothing by itself, answers what a case sets, and keeps what it was asked.
+[package]
+namespace   = "luban"
+name        = "agentsys-test-support"
+version     = "0.1.0"
+description = "What the tests of luban.agentsys share"
+license     = "Apache-2.0"
+
+[targets.agentsys-test-support]
+kind = "lib"
+
+[build]
+sources = ["support.cppm"]
+
+[dependencies]
+luban.agentsys = { path = "../.." }
