@@ -1,0 +1,18 @@
+# What this repository may import and depend on (AGENTS.md, tools/lint.py): the standards and general
+# libraries. Never luban, subos, xfs, mvm or ohal: luban puts them together.
+import std
+import std.*
+import nlohmann.*
+import tomlplusplus
+import mcpplibs.*
+import openkal
+import openkal.*
+import openas
+import luban.sha*
+depend nlohmann.json
+depend marzer.tomlplusplus
+depend mcpplibs.*
+depend openkal
+depend openkal-*
+depend openlifa.openas
+depend luban.sha

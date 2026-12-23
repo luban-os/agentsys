@@ -1,0 +1,6 @@
+# What agentsys promises, each met by at least one case (clause{"ID"}).
+
+# who an agent is comes from its definition and from whoever starts it; `admin` is there without a file
+AGENTS-IDENTITY
+# what does not read says where, and changes nothing
+AGENTS-DEFINITION-READS
