@@ -16,6 +16,8 @@ A part of [Luban OS](https://github.com/luban-os/luban). A C++23 module library:
 
 The agent that looks after the system (`admin`) is an identity like any other.
 
+What a self is, and when one copy of it may replace another: [docs/self.md](docs/self.md).
+
 ## License
 
 Apache-2.0.
