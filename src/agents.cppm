@@ -73,7 +73,7 @@ std::string place_of(std::string_view name) { return name.empty() ? std::string{
 }  // namespace
 
 struct Agents::All {
-    All(const Home& home, System& system) : home_(home), system_(system), selves_(home, system), roster_(home, system), experience_(selves_), notices_(home, system), control_(selves_, experience_) {}
+    All(const Home& home, System& system) : home_(home), system_(system), selves_(home, system), roster_(selves_), experience_(selves_), notices_(home, system), control_(selves_, experience_) {}
 
     Answer answer(std::string_view asked, const Json& with, const Asker& who);
     Answer mine(const Asker& who);
@@ -157,11 +157,8 @@ Answer Agents::All::define(std::string_view asked, const std::string& name, cons
     const auto does = asked == "agent-new" ? "make" : asked == "agent-set" ? "change" : "remove";
     if (const auto yes = system_.judge(who, {.verb = verb_of(asked), .place = place_of(name), .own = asked == "agent-set" && starts_the_owner(name, who), .named = called,
                                              .what = std::format("{} agent {}{}", does, name, with.size() < 2 ? "" : ": " + with.dump(-1, ' ', false, Json::error_handler_t::replace))}); !yes) return std::unexpected(yes.error());
-    if (asked == "agent-new") return roster_.make(name, with);
-    if (asked == "agent-remove") {
-        const auto held = selves_.hold();
-        return roster_.remove(name);
-    }
+    if (asked == "agent-new") return roster_.make(name, with, openas::format(who.who));
+    if (asked == "agent-remove") return roster_.remove(name);
     const auto done = roster_.change(name, with);
     if (done) control_.changed(name);
     return done;
@@ -191,8 +188,12 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
         if (!is_agent(home_, name)) return refused(called, std::string{kNotThere});
         return selves_.give(name, to).transform([&] { return Json{{"to", to}}; });
     }
-    if (asked == "agent-import") return selves_.bring(to, by, as).and_then([&](const std::string& under) { return roster_.one(under, {}); });
-    // Made like any other, with what its parent is for unless something else is said; and then given what is passed on.
+    // The runs before that line are another system's.
+    if (asked == "agent-import")
+        return selves_.bring(to, by, as).and_then([&](const std::string& under) {
+            return selves_.add(under, Entry::Kind::fact, "brought", {{"by", by}}).and_then([&] { return roster_.one(under, {}); });
+        });
+    // Its definition is its parent's unless something else is said.
     const auto parent = identity_of(home_, name);
     if (!parent) return std::unexpected(parent.error());
     if (!*parent) return refused(called, std::string{kNotThere});
@@ -200,9 +201,10 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
     if (!made.contains("purpose")) made["purpose"] = (*parent)->purpose;
     if (!made.contains("program") && !(*parent)->program.empty()) made["program"] = (*parent)->program;
     if (!made.contains("in") && !(*parent)->in.empty()) made["in"] = (*parent)->in;
-    if (const auto one = roster_.make(as, made); !one) return one;
-    const auto fork = selves_.fork(name, as, {.all = with.value("all", false), .words = with.value("words", std::vector<std::string>{})}, by);
-    if (!fork) return static_cast<void>(roster_.remove(as)), std::unexpected(fork.error());
+    if (is_agent(home_, as)) return refused(std::format("agent {}", as), "is there already");
+    if (!is_agents_name(as)) return refused(std::format("agent {}", as), "is no name for one: small letters, digits, `-` and `_`");
+    if (const auto fork = selves_.fork(name, as, {.all = with.value("all", false), .words = with.value("words", std::vector<std::string>{})}, by); !fork) return std::unexpected(fork.error());
+    if (const auto said = roster_.change(as, made); !said) return static_cast<void>(roster_.remove(as)), said;
     return roster_.one(as, {});
 }
 
@@ -260,6 +262,7 @@ std::span<const std::string_view> Agents::asks() {
 
 Answer Agents::answer(std::string_view asked, const Json& with, const Asker& who) {
     if (!std::ranges::contains(asks(), asked)) return refused("the question", std::format("`{}` is not one of the agents'", asked));
+    if (with.is_null()) return answer(asked, Json::object(), who);
     try {
         return all_->answer(asked, with, who);
     } catch (const Json::exception& e) {

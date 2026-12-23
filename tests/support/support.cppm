@@ -26,6 +26,7 @@ public:
     std::function<std::string(std::string_view)> hiding = without_keys;
 
     std::vector<Run> there;
+    std::map<std::string, Manner> written;
     State            current;
     Happened         news;
     RunId            last_run { 0 };
@@ -64,6 +65,7 @@ public:
         keep(tried, {program, with, as});
         return trying(program, with, as);
     }
+    std::map<std::string, Manner> manners() override { return written; }
     State    state() override { return current; }
     Happened events(std::uint64_t, As) override { return news; }
     void     told_up_to(std::uint64_t id) override { keep(told_up, id); }

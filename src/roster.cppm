@@ -5,18 +5,19 @@ export module luban.agentsys.roster;
 
 import std;
 export import luban.agentsys.identity;
+export import luban.agentsys.self;
 
 export namespace luban::agentsys {
 
 class Roster {
 public:
-    Roster(Home home, System& system) : home_(std::move(home)), system_(system) {}
+    explicit Roster(Selves& selves) : home_(selves.home()), system_(selves.system()), selves_(selves) {}
 
     // Those whoever asks may know of.
     Answer list(const Asker& who) const;
     // One that has a name, whole; `why_not`: why it is not there, where that is known.
     Answer one(const std::string& name, const std::string& why_not) const;
-    Answer make(const std::string& name, const Json& with) const;
+    Answer make(const std::string& name, const Json& with, const std::string& by) const;
     Answer change(const std::string& name, const Json& with) const;
     Answer remove(const std::string& name) const;
 
@@ -26,12 +27,14 @@ public:
 private:
     Home        home_;
     System&     system_;
+    Selves&     selves_;
 };
 
 }  // namespace luban::agentsys
 
 module :private;
 
+import luban.agentsys.skills;
 import openas;
 
 namespace luban::agentsys {
@@ -92,7 +95,7 @@ Answer Roster::one(const std::string& name, const std::string& why_not) const {
     return out;
 }
 
-Answer Roster::make(const std::string& name, const Json& with) const {
+Answer Roster::make(const std::string& name, const Json& with, const std::string& by) const {
     if (!is_agents_name(name)) return refused(std::format("agent {}", name), "is no name for one: small letters, digits, `-` and `_`");
     if (name == kAdmin) return refused("agent admin", "is there already", "luban agent set admin -- <program>");
     std::error_code ec;
@@ -104,6 +107,7 @@ Answer Roster::make(const std::string& name, const Json& with) const {
     fs::create_directories(directory / "home", ec);
     if (ec) return refused(plain(directory), ec.message());
     if (const auto written = write_file(home_.definition(name), *text); !written) return refused(plain(home_.definition(name)), written.error());
+    if (const auto self = selves_.of(name, by); !self) return std::unexpected(self.error());
     return one(name, {});
 }
 
@@ -126,9 +130,14 @@ Answer Roster::change(const std::string& name, const Json& with) const {
 Answer Roster::remove(const std::string& name) const {
     if (!is_agent(home_, name)) return refused(std::format("agent {}", name), std::string{kNotThere});
     if (const auto r = at_work(name)) return refused(std::format("agent {}", name), std::format("is at work in run {}", r->id), std::format("luban stop {}", r->id));
+    const auto held = selves_.hold();
     std::error_code ec;
     fs::remove_all(home_.agent(name), ec);
     if (ec) return refused(std::format("agent {}", name), ec.message());
+    // Another of that name begins with none of its standing.
+    auto       tracks = read_tracks(read_file(home_.tracks()).value_or(std::nullopt).value_or(""));
+    const auto own    = track_of(name, {});
+    if (std::erase_if(tracks, [&](const auto& one) { return one.first.starts_with(own); }) != 0) static_cast<void>(write_file(home_.tracks(), written(tracks)));
     return Json::object();
 }
 

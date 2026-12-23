@@ -51,6 +51,9 @@ appended to it. Lines removed from the end are not seen in the self alone; the r
 | `made` | fact | `name`; in a fork also `from`, the parent's name |
 | `renamed` | fact | `name`, `was`, `by` |
 | `forked` | fact | `name` and `number` of the new self |
+| `brought` | fact | `by`; numbers of runs in earlier entries are another system's |
+| `began` | fact | `run`, `program`, `at` |
+| `ended` | fact | `run`, `at`, and `status` or `how` |
 | `learnt`, `forgot` | meaning; fact where the owner or the bound of the memory did it | `lesson`, its number |
 | `skill` | meaning where it was made or removed; fact where its standing changed | `name`, `standing` |
 

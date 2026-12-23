@@ -16,3 +16,18 @@ AGENTS-MEMORY
 AGENTS-SKILLS
 # a problem met again is known, and whether it was solved is told by whether it came again
 AGENTS-LEARNING
+# any program at a terminal can be the body of an agent; it is told who it is, and goes on, in its own manner
+AGENTS-BODY
+# which agents there are is told to whoever may know: those with a name, there or not, and those without one that run
+AGENTS-ROSTER
+# one that is always there is started when it is not, again when it ends and not for ever, and not when it was stopped
+AGENTS-CONTROL
+# an agent is told what happens by its weight, when it has nothing in hand and nobody is at its terminal, and looks around
+# by itself, less often while nothing changes
+AGENTS-SENSE
+# whoever says something to an agent is named, and nobody is interrupted
+AGENTS-TELL
+# whoever's system it is sees what they should know, once, and what was done that cannot be taken back
+AGENTS-NOTICES
+# whether somebody may is asked of the system for each thing that has a consequence, as the one who asks
+AGENTS-JUDGED
