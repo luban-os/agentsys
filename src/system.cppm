@@ -45,6 +45,7 @@ struct Run {
     bool                        terminal { false };      // it has one of its own, which can be written to
     bool                        stopped { false };       // somebody ended it, who meant that
     std::optional<int>          status;                  // that it returned
+    std::int64_t                began { 0 }, ended { 0 };    // milliseconds since 1970; 0: it has not
 };
 
 // The terminal of a run.
@@ -54,6 +55,15 @@ public:
     virtual bool wrote() = 0;                             // since this was asked last
     virtual bool write(std::string_view text) = 0;
     virtual bool ended() const = 0;
+};
+
+// How a program is the body of an agent: the arguments by which it is told who it is, `{}` in place of the text; those by
+// which it goes on with what it did before; and the directory it writes all its sessions in, `~` the home it has, or
+// `private`: nobody else is told.
+struct Manner {
+    std::vector<std::string> told, again;
+    std::string              sessions;
+    bool operator==(const Manner&) const = default;
 };
 
 // What is to run as an agent that has a name.
@@ -103,6 +113,9 @@ public:
     // A program of a skill, in the place of `as`; and one whose every change is thrown away, until it returned.
     virtual Result<RunId>             run_skill(const std::filesystem::path& program, const std::filesystem::path& work, As as) = 0;
     virtual Result<int>               try_apart(const std::filesystem::path& program, const Json& with, As as) = 0;
+
+    // What people here wrote of agent programs, by their names: it comes before what is known of them.
+    virtual std::map<std::string, Manner> manners() = 0;
 
     virtual State    state() = 0;
     virtual Happened events(std::uint64_t since, As as) = 0;

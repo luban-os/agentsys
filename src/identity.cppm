@@ -1,0 +1,157 @@
+// luban.agentsys.identity: who an agent is: a name. What it was let, its self, its home and what it does are by that name.
+// The program that is its body is written in its definition, and may be another tomorrow (luban.agentsys.body).
+//
+// A definition is a file a person writes, `agent.toml`: what the agent is for, its program, when it is there; and what the
+// system knows how to read of the run it does, which is passed on as it stands. One identity is there without a file:
+// `admin`, which looks after the system. What sets it apart is that definition, and what the system lets it.
+export module luban.agentsys.identity;
+
+import std;
+export import luban.agentsys.base;
+export import luban.agentsys.home;
+export import luban.agentsys.system;
+
+export namespace luban::agentsys {
+
+struct Identity {
+    std::string              name;
+    std::string              purpose;           // what whoever made it wants of it
+    std::vector<std::string> program;           // its body, and the arguments of that; empty: nobody said one yet
+    Manner                   manner;            // of that body, where its definition says it
+    bool                     always { false };  // it is there whenever the system is
+    std::optional<std::chrono::seconds> tick;   // without an event for so long it looks around by itself; nothing: never
+    std::string              in;                // the environment it is in, where one is named
+    std::string              description;       // what else is said of its run, for the system to read
+};
+
+Result<Identity>                read_identity(std::string_view name, std::string_view toml);
+// As its file says it, `admin` also as is said here; nothing where there is none.
+Result<std::optional<Identity>> identity_of(const Home& home, std::string_view name);
+// What its body is told: its purpose, and what is the same for each of them.
+std::string                     told_of(const Identity& identity);
+
+// What is said of an agent when it is made or changed; what is not said stays as a person wrote it.
+struct Said {
+    std::optional<std::string>              purpose, in, when, tick;
+    std::optional<std::vector<std::string>> program;
+};
+Said                said_in(const Json& with);
+Result<std::string> with_said(std::string_view toml, const Said& said);
+Json                to_json(const Identity& identity);
+
+}  // namespace luban::agentsys
+
+module :private;
+
+import luban.agentsys.written;
+
+namespace luban::agentsys {
+
+namespace {
+
+// The agent that looks after the system, in the form of a person's agents/admin/agent.toml, whose words come before
+// these. Its body is the person's to choose: it uses their account with a model.
+constexpr std::string_view kAdminAgent = R"toml(
+purpose = """
+You look after this Luban system for its owner, and work with them. You may do nearly all that they may: judge for \
+yourself what is worth doing, and do it. Keep an eye on what runs, on questions of other agents, on the services and on \
+the room that is left. Tell the owner what they would want to know, with `luban notify`, and nothing else; what you may \
+not do comes back as a question to them, and you go on meanwhile. When nothing needs doing, do nothing and say so in a \
+word."""
+in   = "confined"
+when = "always"
+tick = "30m"
+)toml";
+
+// What every agent that has a name is told beside its purpose; `{}` is its name.
+constexpr std::string_view kToldAgent =
+    "You are `{}`, an agent on Luban OS. `luban me` says who you are, where you are, what you may do and what waits for you; "
+    "`luban show <run | agent/NAME | service/NAME>` says all of one thing; `luban help` lists the commands, and each takes --json. "
+    "What needs the owner's word comes back at once with the number of a question: go on with something else, or wait with "
+    "`luban may <number> --wait`. Lines that begin with `[luban]` come from the system. Keep what you learn with "
+    "`luban remember`, and look with `luban recall` before you do something for the second time.";
+
+// Of an agent alone: the system reads the others.
+constexpr std::string_view kOwn[] = {"purpose", "program", "when", "tick", "told", "again", "sessions"};
+
+Result<Identity> read_one(std::string_view name, std::string_view toml) {
+    Written  file {toml};
+    Identity out {.name = std::string{name}, .purpose = file.word("purpose").value_or(""), .program = file.words("program").value_or(std::vector<std::string>{}),
+                  .manner = {file.words("told").value_or(std::vector<std::string>{}), file.words("again").value_or(std::vector<std::string>{}), file.word("sessions").value_or("")},
+                  .always = false, .tick = std::nullopt, .in = file.word("in").value_or(""), .description = std::string{toml}};
+    constexpr std::string_view kWhen[] = {"asked", "always"};
+    out.always = file.one_of("when", kWhen).value_or(0) == 1;
+    if (file.has("tick") && !file.is("tick", "never")) out.tick = file.time("tick");
+    file.is("tick", {});    // it is known, whatever it says
+    file.leave_the_rest();
+    if (auto wrong = file.problems(); !wrong.empty()) return std::unexpected(std::move(wrong));
+    for (const auto word : kOwn) out.description = without_word(out.description, word).value_or(out.description);
+    return out;
+}
+
+}  // namespace
+
+Result<Identity> read_identity(std::string_view name, std::string_view toml) {
+    auto said = read_one(name, toml);
+    if (!said || name != kAdmin) return said;
+    // What a person writes of the admin comes before what is said here.
+    const auto here = read_one(name, kAdminAgent).value();
+    Written    words {toml};
+    if (!words.has("purpose")) said->purpose = here.purpose;
+    if (!words.has("when")) said->always = here.always;
+    if (!words.has("tick")) said->tick = here.tick;
+    if (!words.has("in") && !words.has("files")) {
+        said->in          = here.in;
+        said->description = with_word(said->description, "in", as_toml(std::string_view{here.in})).value_or(said->description);
+    }
+    words.leave_the_rest();
+    return said;
+}
+
+Result<std::optional<Identity>> identity_of(const Home& home, std::string_view name) {
+    if (!is_agents_name(name)) return std::nullopt;
+    const auto text = read_file(home.definition(name));
+    if (!text) return refused(plain(home.definition(name)), text.error());
+    if (!*text && !is_agent(home, name)) return std::nullopt;
+    auto identity = read_identity(name, text->value_or(""));
+    if (identity) return std::move(*identity);
+    for (auto& p : identity.error()) p.where = std::format("agents/{}/agent.toml: {}", name, p.where);
+    return std::unexpected(std::move(identity.error()));
+}
+
+std::string told_of(const Identity& identity) {
+    std::string every {kToldAgent};
+    if (const auto at = every.find("{}"); at != every.npos) every.replace(at, 2, identity.name);
+    return identity.purpose.empty() ? every : std::format("{}\n\n{}", identity.purpose, every);
+}
+
+Said said_in(const Json& with) {
+    const auto word = [&](const char* name) { return with.contains(name) ? std::optional{with[name].get<std::string>()} : std::nullopt; };
+    return {.purpose = word("purpose"), .in = word("in"), .when = word("when"), .tick = word("tick"),
+            .program = with.contains("program") ? std::optional{with["program"].get<std::vector<std::string>>()} : std::nullopt};
+}
+
+Result<std::string> with_said(std::string_view toml, const Said& said) {
+    std::string text {toml};
+    bool        reads = true;
+    const auto  put   = [&](std::string_view name, const std::string& value) {
+        auto more = with_word(text, name, value);
+        if (more) text = std::move(*more);
+        reads = reads && more.has_value();
+    };
+    for (const auto& [name, value] : {std::pair{"purpose", &said.purpose}, {"in", &said.in}, {"when", &said.when}, {"tick", &said.tick}})
+        if (*value) put(name, as_toml(std::string_view{**value}));
+    if (said.program) put("program", as_toml(std::span<const std::string>{*said.program}));
+    if (!reads) return refused("its definition", "does not read as TOML");
+    if (!text.ends_with('\n')) text += '\n';
+    return text;
+}
+
+Json to_json(const Identity& one) {
+    Json out {{"name", one.name}, {"named", true}, {"purpose", one.purpose}, {"program", one.program}, {"always", one.always}};
+    if (!one.in.empty()) out["in"] = one.in;
+    if (one.tick) out["tick"] = one.tick->count();
+    return out;
+}
+
+}  // namespace luban::agentsys
