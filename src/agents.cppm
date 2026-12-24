@@ -310,7 +310,11 @@ Answer Agents::All::tell(const std::string& name, const std::string& text, const
     if (!there) return std::unexpected(there.error());
     const auto& at    = *there;
     const bool  named = is_agent(home_, name);
-    if (!at) return refused(called, named && system_.sees(who, place_of(name)) ? "is not at work" : std::string{kNotThere}, named ? std::format("luban run --as {}", name) : "luban agent");
+    // First what is there for whoever asks, and then the text: a refusal of the text, or what would help, tells nothing
+    // of an agent they do not see.
+    const bool seen = (at || named) && system_.sees(who, named ? place_of(name) : std::format("{}/{}", at::runs, at->id));
+    if (!seen && (!at || text.size() > kSaid)) return refused(called, std::string{kNotThere}, "luban agent");
+    if (!at) return refused(called, "is not at work", std::format("luban run --as {}", name));
     if (text.size() > kSaid) return refused("what was said", std::format("is longer than {} bytes", kSaid), "write it to a file, and say where that is");
     if (const auto yes = system_.judge(who, {.verb = "agent.tell", .place = exactly(named ? place_of(name) : std::format("{}/{}", at::runs, at->id), {{"text", text}}), .of = at->id, .named = called,
                                              .what = std::format("say to agent {}: {}", name, in_one_line(text))}); !yes) return std::unexpected(yes.error());

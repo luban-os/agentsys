@@ -231,6 +231,27 @@ E2E Agents__NobodyIsAskedForWhatWouldBeRefused{"Agents.NobodyIsAskedForWhatWould
     expect(!t.said("agent-export", {{"name", "dev"}, {"to", (t.home.root / "again").string()}}).contains("notes"));
 }};
 
+E2E Agents__NothingIsLearntOfOneThatIsNotSeen{"Agents.NothingIsLearntOfOneThatIsNotSeen", tag{"agents"}, clause{"AGENTS-JUDGED"}, clause{"AGENTS-TELL"}, [] {
+    There t;
+    t.said("agent-new", {{"name", "dev"}});
+    t.said("agent-new", {{"name", "idle"}});
+    t.system.there   = {run_of(3, "dev")};
+    t.system.seeing  = [](const Asker&, std::string_view) { return false; };
+    t.system.judging = [](const Asker&, const Would& would) -> Result<void> { return refused(would.named, std::string{kNotThere}, "luban agent"); };
+    const auto eve   = agent("eve", 4);
+    // At work, not at work, and none at all: whatever is said to it, the answer is the same but for the name.
+    for (const auto& text : {std::string{"x"}, std::string(5000, 'x')})
+        for (const auto* name : {"dev", "idle", "nobody"}) {
+            const auto told = t.ask("agent-tell", {{"name", name}, {"text", text}}, eve);
+            expect(fatal(!told.has_value()));
+            expect(eq(text_of(told.error()), std::format("agent {} is not there for whoever asks", name)) && eq(told.error().front().help, "luban agent")) << name << text.size() << text_of(told.error());
+        }
+    // Whoever sees them is told what is wrong.
+    t.system.seeing = [](const Asker&, std::string_view) { return true; };
+    expect(t.ask("agent-tell", {{"name", "dev"}, {"text", std::string(5000, 'x')}}, eve).error().front().what.contains("is longer than"));
+    expect(eq(t.ask("agent-tell", {{"name", "idle"}, {"text", "x"}}, eve).error().front().help, "luban run --as idle"));
+}};
+
 E2E Agents__WhatAnAgentKnowsIsItsOwn{"Agents.WhatAnAgentKnowsIsItsOwn", tag{"agents"}, clause{"AGENTS-MEMORY"}, clause{"AGENTS-JUDGED"}, [] {
     There t;
     t.said("agent-new", {{"name", "dev"}});
