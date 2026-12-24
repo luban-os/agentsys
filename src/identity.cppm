@@ -22,6 +22,7 @@ struct Identity {
     std::optional<std::chrono::seconds> tick;   // without an event for so long it looks around by itself; nothing: never
     std::string              in;                // the environment it is in, where one is named
     std::string              description;       // what else is said of its run, for the system to read
+    std::string              otherwise;         // what is said of that here, where its file does not
 };
 
 Result<Identity>                read_identity(std::string_view name, std::string_view toml);
@@ -78,7 +79,7 @@ Result<Identity> read_one(std::string_view name, std::string_view toml) {
     Written  file {toml};
     Identity out {.name = std::string{name}, .purpose = file.word("purpose").value_or(""), .program = file.words("program").value_or(std::vector<std::string>{}),
                   .manner = {file.words("told").value_or(std::vector<std::string>{}), file.words("again").value_or(std::vector<std::string>{}), file.word("sessions").value_or("")},
-                  .always = false, .tick = std::nullopt, .in = file.word("in").value_or(""), .description = std::string{toml}};
+                  .always = false, .tick = std::nullopt, .in = file.word("in").value_or(""), .description = std::string{toml}, .otherwise = {}};
     constexpr std::string_view kWhen[] = {"asked", "always"};
     out.always = file.one_of("when", kWhen).value_or(0) == 1;
     if (file.has("tick") && !file.is("tick", "never")) out.tick = file.time("tick");
@@ -101,8 +102,8 @@ Result<Identity> read_identity(std::string_view name, std::string_view toml) {
     if (!words.has("when")) said->always = here.always;
     if (!words.has("tick")) said->tick = here.tick;
     if (!words.has("in") && !words.has("files")) {
-        said->in          = here.in;
-        said->description = with_word(said->description, "in", as_toml(std::string_view{here.in})).value_or(said->description);
+        said->in        = here.in;
+        said->otherwise = here.description;
     }
     words.leave_the_rest();
     return said;

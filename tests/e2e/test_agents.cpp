@@ -209,7 +209,7 @@ E2E Agents__OneThatIsAlwaysThereIsStartedAndTold{"Agents.OneThatIsAlwaysThereIsS
     t.said("agent-set", {{"name", "admin"}, {"program", {"omp"}}});
     t.agents.look(true);
     expect(fatal(eq(t.system.started.size(), 1uz)));
-    expect(t.agents.stays() && eq(t.system.started[0].agent, "admin") && t.system.started[0].description.contains("confined"));
+    expect(t.agents.stays() && eq(t.system.started[0].agent, "admin") && t.system.started[0].otherwise.contains("confined"));
     t.system.there = {run_of(1, "admin")};
     // It has nothing in hand five seconds after it wrote something last, and is told then.
     t.system.news = {.last = 4, .events = {{.id = 4, .weight = Weight::soon, .kind = "run failed", .place = "runs/9", .what = "run 9 failed: returned 3"}}};
@@ -314,6 +314,9 @@ E2E Agents__OneIsForkedAndGoesOnElsewhere{"Agents.OneIsForkedAndGoesOnElsewhere"
     other.system.there = {run_of(3, "dev")};
     other.agents.look(true);
     expect(other.history("dev").back() == "began");
+    // Whoever reads it, or carries it elsewhere, has it as far as it has come, though nobody said that something happened.
+    other.system.there = {run_of(3, "dev", false)};
+    expect(other.history("dev").back() == "ended");
     // Back again it is taken for itself; one that went its own way meanwhile is not.
     const auto back = (here.home.root / "back").string(), late = (here.home.root / "late").string();
     here.said("agent-export", {{"name", "dev"}, {"to", late}});

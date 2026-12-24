@@ -25,12 +25,14 @@ UTest Identity__ADefinitionSaysWhoItIsAndTheRestIsTheSystems{"Identity.ADefiniti
 UTest Identity__TheAdminIsThereWithoutAWord{"Identity.TheAdminIsThereWithoutAWord", tag{"identity"}, clause{"AGENTS-IDENTITY"}, [] {
     const auto bare = read_identity("admin", "");
     expect(fatal(bare.has_value()));
-    expect(bare->always && bare->tick == 30min && bare->program.empty() && eq(bare->in, "confined") && bare->purpose.contains("look after") && bare->description.contains("confined"));
+    expect(bare->always && bare->tick == 30min && bare->program.empty() && eq(bare->in, "confined") && bare->purpose.contains("look after"));
+    expect(bare->otherwise.contains("confined") && bare->description.empty()) << "what nobody wrote is told apart";
     // A person's words come first, one by one.
     const auto said = read_identity("admin", "program = [\"omp\"]\ntick = \"never\"\npurpose = \"mine\"\n");
     expect(fatal(said.has_value()));
     expect(said->always && !said->tick && eq(said->purpose, "mine") && eq(said->program.front(), "omp") && eq(said->in, "confined"));
     expect(!read_identity("admin", "when = \"asked\"")->always && eq(read_identity("dev", "")->in, ""));
+    for (const auto* where : {"in = \"direct\"\n", "files = \"original\"\n"}) expect(eq(read_identity("admin", where)->description, where) && read_identity("admin", where)->otherwise.empty()) << where;
 }};
 
 UTest Identity__AWordIsChangedAndTheRestStays{"Identity.AWordIsChangedAndTheRestStays", tag{"identity"}, clause{"AGENTS-IDENTITY"}, [] {

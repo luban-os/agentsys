@@ -508,7 +508,7 @@ UTest Carry__OneThatWasEndedIsBroughtByBringingItAgain{"Carry.OneThatWasEndedIsB
     give_dev_a_skill(b, "tag", "Tag a release.");
     expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
     // Ended after the skills and the memory were put in place, and before the self was: what it built is still there.
-    fs::copy(temp_dir() / "two/memory.json", a.home.memory("dev"), fs::copy_options::overwrite_existing);
+    write(a.home.memory("dev"), content(temp_dir() / "two/memory.json"));
     fs::create_directories(a.home.agents() / ".dev.1.0/self");
     expect(eq(a.selves.of("dev")->history.size(), 2uz)) << "it is who it was";
     const auto again = bring(a, temp_dir() / "two", "owner");

@@ -71,6 +71,7 @@ struct Start {
     std::string              agent;
     std::vector<std::string> arguments;                   // the program first
     std::string              description;                 // what its definition says of the run, in the system's words (TOML)
+    std::string              otherwise;                   // what holds where that says nothing: no person's word (TOML)
     std::string              work;
     std::vector<std::string> variables;                   // `NAME=value`; none: those the system has
 };

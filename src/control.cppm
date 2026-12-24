@@ -18,6 +18,8 @@ public:
 
     // Once in a while, by one thread. `news`: something happened since the last time.
     void look(bool news);
+    // Looks at the runs now, so that every agent's history has what ran meanwhile.
+    void catch_up();
     // Whether there is an agent this is to see to.
     bool stays();
 
@@ -48,7 +50,8 @@ private:
         std::vector<std::string>       variables {};                    // it is started with; none: those of the service
     };
     Result<RunId>                  start(const Identity& agent, bool goes_on, const std::vector<std::string>& variables);
-    // Under the lock: it is in this run from now on.
+    void                           see();    // under the lock, as what follows
+    // It is in this run from now on.
     void                           begins(Kept& kept, RunId run);
     void                           converse(const Identity& agent, Kept& kept, bool news);
     void                           tell(Kept& kept, std::string text);
@@ -187,6 +190,20 @@ Result<void> Control::say(const Run& at, const Asker& who, std::string_view text
     return {};
 }
 
+// Under the lock.
+void Control::see() {
+    all_    = system_.runs(true, {});
+    looked_ = Clock::now();
+    stale_  = false;
+    life_.saw(all_);
+    experience_.saw(all_);
+}
+
+void Control::catch_up() {
+    const std::scoped_lock held{lock_};
+    see();
+}
+
 void Control::look(bool news) {
     std::vector<Identity> always;
     for (const auto& name : agents_of(home_))
@@ -194,13 +211,7 @@ void Control::look(bool news) {
     const std::scoped_lock held{lock_};
     const bool gone = std::ranges::any_of(kept_ | std::views::values, [](const Kept& k) { return k.terminal && k.terminal->ended(); });
     // What those did that are not always there is looked for as well: once at the beginning, and when something happened.
-    if (stale_ || news || gone || (stays_ && Clock::now() - looked_ > kAgain)) {
-        all_    = system_.runs(true, {});
-        looked_ = Clock::now();
-        stale_  = false;
-        life_.saw(all_);
-        experience_.saw(all_);
-    }
+    if (stale_ || news || gone || (stays_ && Clock::now() - looked_ > kAgain)) see();
     stays_ = false;
     for (const auto& agent : always) {
         auto&      k = kept_[agent.name];

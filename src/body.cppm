@@ -80,7 +80,7 @@ Result<Start> embodied(const Home& home, System& system, std::string_view name, 
         program.push_back(std::move(word));
     }
     if (goes_on) program.append_range(manner.again);
-    return Start{.agent = std::string{name}, .arguments = std::move(program), .description = (*identity)->description, .work = plain(home.work(name)), .variables = {}};
+    return Start{.agent = std::string{name}, .arguments = std::move(program), .description = (*identity)->description, .otherwise = (*identity)->otherwise, .work = plain(home.work(name)), .variables = {}};
 }
 
 }  // namespace luban::agentsys

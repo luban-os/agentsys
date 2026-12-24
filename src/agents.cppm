@@ -215,6 +215,8 @@ Answer Agents::All::define(std::string_view asked, const std::string& name, cons
 Answer Agents::All::self(std::string_view asked, const std::string& name, const Json& with, const Asker& who) {
     const auto called = std::format("agent {}", name);
     const auto by     = openas::format(who.who);
+    // It is looked at as far as it has come: what ran since somebody looked last belongs to it.
+    control_.catch_up();
     if (asked == "agent-history") {
         if (!system_.sees(who, place_of(name)) || !is_agent(home_, name)) return refused(called, std::string{kNotThere});
         const auto self = selves_.of(name);
@@ -295,7 +297,7 @@ Answer Agents::All::answer(std::string_view asked, const Json& with, const Asker
     if (asked == "as") {
         if (!system_.sees(who, place_of(name))) return refused(std::format("agent {}", name), std::string{kNotThere});
         return embodied(home_, system_, name, with.value("program", std::vector<std::string>{})).transform([&](const Start& s) {
-            return Json{{"arguments", s.arguments}, {"file", std::format("agents/{}/agent.toml", name)}, {"description", s.description}};
+            return Json{{"arguments", s.arguments}, {"file", std::format("agents/{}/agent.toml", name)}, {"description", s.description}, {"otherwise", s.otherwise}};
         });
     }
     if (asked == "agent-tell") return tell(name, with.value("text", std::string{}), who);
