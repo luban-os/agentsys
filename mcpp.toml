@@ -29,7 +29,7 @@ nlohmann.json       = "3.12.0"
 marzer.tomlplusplus = "3.4.0"
 # Who somebody is, and what kind of consequence something has.
 openlifa.openas     = "0.2.8"
-luban.sha           = { git = "https://github.com/luban-os/base.git", rev = "fd4127f8e2c4ecc96ddff45f37d5cd4b61036acd" }
+luban.sha           = { git = "https://github.com/luban-os/base.git", rev = "ee31a788542b31055561c7c5a67e8adfbc897a53" }
 
 # openkal is the only system interface; the implementation is chosen by the target, and an ok image
 # (`<arch>-openkal`) gets its own from its platform.
@@ -43,7 +43,7 @@ mcpplibs.openkal-macos = ">=0.25.3, <0.26.0"
 mcpplibs.openkal-windows = ">=0.24.1, <0.25.0"
 
 [target.'cfg(os = "openkal")']
-platform = "openkal-platform@0.33.13"
+platform = "openkal-platform@0.33.14"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"
