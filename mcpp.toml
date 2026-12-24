@@ -29,7 +29,7 @@ nlohmann.json       = "3.12.0"
 marzer.tomlplusplus = "3.4.0"
 # Who somebody is, and what kind of consequence something has.
 openlifa.openas     = "0.2.8"
-luban.sha           = { git = "https://github.com/luban-os/base.git", rev = "ee31a788542b31055561c7c5a67e8adfbc897a53" }
+luban.sha           = { git = "https://github.com/luban-os/base.git", rev = "d2280367811cbc5999d827f6d8f5953248e19b8d" }
 
 # openkal is the only system interface; the implementation is chosen by the target, and an ok image
 # (`<arch>-openkal`) gets its own from its platform.
