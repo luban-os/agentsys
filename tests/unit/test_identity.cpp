@@ -27,6 +27,8 @@ UTest Identity__TheAdminIsThereWithoutAWord{"Identity.TheAdminIsThereWithoutAWor
     expect(fatal(bare.has_value()));
     expect(bare->always && bare->tick == 30min && bare->program.empty() && eq(bare->in, "confined") && bare->purpose.contains("look after"));
     expect(bare->otherwise.contains("confined") && bare->description.empty()) << "what nobody wrote is told apart";
+    // What to do with what it is told of: look at it, judge, act or tell, and keep what helped.
+    for (const auto* word : {"`luban show N`", "`luban notify`", "`luban remember`"}) expect(told_of(*bare).contains(word) && bare->purpose.contains(word)) << word;
     // A person's words come first, one by one.
     const auto said = read_identity("admin", "program = [\"omp\"]\ntick = \"never\"\npurpose = \"mine\"\n");
     expect(fatal(said.has_value()));
