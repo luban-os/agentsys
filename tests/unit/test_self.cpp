@@ -441,7 +441,9 @@ UTest Carry__WhatWentItsOwnWayIsRefused{"Carry.WhatWentItsOwnWayIsRefused", tag{
     a.learn("fetch first");
     expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
     expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
+    // At two moments: a line says that something was learnt, its number and when, and two of one moment are one line.
     a.learn("learnt here");
+    std::this_thread::sleep_for(std::chrono::milliseconds{2});
     b.learn("learnt there");
     expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
     const auto before = content(a.history());
