@@ -21,6 +21,7 @@ using Answer = Result<Json>;
 
 std::unexpected<Problems> refused(std::string where, std::string what, std::string help = {});
 std::string               text_of(const Problems& problems);    // in a line
+Json                      to_json(const Problems& problems);    // as an answer carries them
 // How a refusal says that whoever asks is not told of a thing, whether or not it is there.
 inline constexpr std::string_view kNotThere = "is not there for whoever asks";
 
@@ -67,6 +68,12 @@ std::unexpected<Problems> refused(std::string where, std::string what, std::stri
 std::string text_of(const Problems& problems) {
     std::string out;
     for (const auto& p : problems) out += std::format("{}{} {}", out.empty() ? "" : "; ", p.where, p.what);
+    return out;
+}
+
+Json to_json(const Problems& problems) {
+    Json out = Json::array();
+    for (const auto& p : problems) out.push_back({{"where", p.where}, {"what", p.what}, {"help", p.help}});
     return out;
 }
 

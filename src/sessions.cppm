@@ -17,6 +17,10 @@ struct Sessions {
 };
 std::vector<Sessions> sessions_of(const Home& home, System& system);
 
+// How far before the part of a session that is asked for is read, at least: the line in which that part begins is then
+// seen from its start, or it is one too long to be looked through.
+inline constexpr std::size_t kSessionReach = 256 * 1024;
+
 // The latest sessions, the newest first; and the end of one of those, by its place in that list.
 Answer sessions(const Home& home, System& system, std::size_t most);
 Answer session(const Home& home, System& system, const std::string& file, std::size_t bytes);
@@ -47,6 +51,37 @@ bool is_itself(const fs::path& home, std::string_view beneath, bool persons) {
     return fs::is_directory(at, none);
 }
 
+// The end of a file beneath a directory, through no link: what is there may have been put there by anybody.
+struct Tail {
+    std::string text;
+    bool        whole { false };    // it is all there is
+};
+std::optional<Tail> end_of(const std::string& directory, std::string_view beneath, std::size_t most) {
+    auto at = fs::path{directory};
+    std::error_code none;
+    for (const auto part : beneath | std::views::split('/')) {
+        at /= std::string_view{part};
+        if (fs::is_symlink(at, none)) return std::nullopt;
+    }
+    std::ifstream in {at, std::ios::binary};
+    const auto    size = fs::file_size(at, none);
+    if (!in || none) return std::nullopt;
+    if (size > most) in.seekg(static_cast<std::streamoff>(size - most));
+    return Tail{std::string{std::istreambuf_iterator<char>{in}, {}}, size <= most};
+}
+
+// The end of a text that was filtered, at most so long: from where a line begins, where one does within it, else from
+// where a letter does, and never from within a mark, which would read as what was written.
+std::string_view end_within(std::string_view text, std::size_t most) {
+    if (text.size() <= most) return text;
+    auto from = text.size() - most;
+    if (const auto line = text.find('\n', from - 1); line != text.npos && line + 1 < text.size()) return text.substr(line + 1);
+    while (from < text.size() && (static_cast<unsigned char>(text[from]) & 0xc0) == 0x80) ++from;
+    if (const auto mark = text.rfind("<secret", from - 1); mark != text.npos)
+        if (const auto closed = text.find('>', mark); closed != text.npos && closed >= from) from = closed + 1;
+    return text.substr(from);
+}
+
 }  // namespace
 
 std::vector<Sessions> sessions_of(const Home& home, System& system) {
@@ -70,21 +105,6 @@ std::vector<Sessions> sessions_of(const Home& home, System& system) {
         add(program, name, !identity->manner.sessions.empty() ? identity->manner.sessions : known != manners.end() ? known->second.sessions : std::string{}, home.agent(name) / "home");
     }
     return out;
-}
-
-// The end of a file beneath a directory, through no link: what is there may have been put there by anybody.
-std::optional<std::string> end_of(const std::string& directory, std::string_view beneath, std::size_t most) {
-    auto at = fs::path{directory};
-    std::error_code none;
-    for (const auto part : beneath | std::views::split('/')) {
-        at /= std::string_view{part};
-        if (fs::is_symlink(at, none)) return std::nullopt;
-    }
-    std::ifstream in {at, std::ios::binary};
-    const auto    size = fs::file_size(at, none);
-    if (!in || none) return std::nullopt;
-    if (size > most) in.seekg(static_cast<std::streamoff>(size - most));
-    return std::string{std::istreambuf_iterator<char>{in}, {}};
 }
 
 Answer sessions(const Home& home, System& system, std::size_t most) {
@@ -122,16 +142,26 @@ Answer session(const Home& home, System& system, const std::string& file, std::s
     const auto listed = sessions(home, system, 10'000);
     const auto one    = std::ranges::find_if(*listed, [&](const Json& s) { return s["file"] == file; });
     if (one == listed->end()) return refused(file, std::string{kNotThere}, "luban sessions");
-    const auto size = (*one)["size"].get<std::uint64_t>();
-    std::optional<std::string> read;
+    // Far more is read than is asked for, from where a line begins, and all of it is filtered before any of it is cut: a
+    // secret is told by what stands before it.
+    std::optional<Tail> read;
     for (const auto& of : sessions_of(home, system))
-        if (!read && file.starts_with(of.directory + "/")) read = end_of(of.directory, std::string_view{file}.substr(of.directory.size() + 1), bytes);
+        if (!read && file.starts_with(of.directory + "/")) read = end_of(of.directory, std::string_view{file}.substr(of.directory.size() + 1), bytes + kSessionReach + 1);
     if (!read) return refused(file, "cannot be read as it was listed");
-    auto text = std::move(*read);
-    // From the start of a line, where some of it is left out.
-    if (size > bytes)
-        if (const auto line = text.find('\n'); line != text.npos) text.erase(0, line + 1);
-    return Json{{"content", "file"}, {"file", file}, {"size", size}, {"text", system.without_secrets(text)}};
+    auto&      text   = read->text;
+    const bool all    = read->whole && text.size() <= bytes;
+    bool       unseen = false;    // the line in which the part begins cannot be seen from its start
+    if (!read->whole) {
+        const auto wanted = text.size() - std::min(bytes, text.size());
+        const auto line   = text.find('\n');
+        const auto begins = line == text.npos ? text.size() : line + 1;
+        unseen            = begins > wanted;
+        text.erase(0, begins);
+    }
+    const auto filtered = system.without_secrets(text);
+    Json out {{"content", "file"}, {"file", file}, {"size", (*one)["size"]}, {"text", all ? std::string_view{filtered} : end_within(filtered, bytes)}};
+    if (unseen) out["notes"] = to_json(Problems{{file, std::format("has a line of more than {} bytes, which is left out: it cannot be seen from its start, and may hold a secret", kSessionReach), {}}});
+    return out;
 }
 
 }  // namespace luban::agentsys

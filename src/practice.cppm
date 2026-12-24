@@ -72,12 +72,6 @@ Tracks tracks_at(const Home& home) {
 
 std::string text_in(const Json& with, const char* name) { return with.value(name, std::string{}); }
 
-Json all_of(const Problems& problems) {
-    Json out = Json::array();
-    for (const auto& p : problems) out.push_back({{"where", p.where}, {"what", p.what}, {"help", p.help}});
-    return out;
-}
-
 }  // namespace
 
 std::string place_of_skill(const std::string& whose, std::string_view name) {
@@ -138,7 +132,7 @@ Answer Practice::list(const std::string& agent, const Json& with) {
     const Sought sought {.words = with.value("words", std::vector<std::string>{}), .verb = text_in(with, "verb"), .place = text_in(with, "place"), .print = text_in(with, "print")};
     Json out {{"skills", Json::array()}};
     for (const auto& k : fitting(kept, sought, with.value("most", std::size_t{50}))) out["skills"].push_back(to_json(k));
-    if (!unread.empty()) out["unread"] = all_of(unread);
+    if (!unread.empty()) out["unread"] = to_json(unread);
     return out;
 }
 

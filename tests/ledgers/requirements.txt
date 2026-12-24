@@ -33,5 +33,6 @@ AGENTS-NOTICES
 # whether somebody may is asked of the system for each thing that has a consequence, as the one who asks; what is let is
 # what was asked, all of it, and nothing else
 AGENTS-JUDGED
-# what agent programs wrote down is found where each writes it, and an agent does not say that this is somewhere else
+# what agent programs wrote down is found where each writes it, and an agent does not say that this is somewhere else;
+# nothing secret is told of it, wherever the part that is asked for begins
 AGENTS-SESSIONS
