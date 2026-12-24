@@ -25,11 +25,12 @@ struct Asker {
 // What somebody would do, for the system to judge.
 struct Would {
     std::string_view verb;             // `agent.new`
-    std::string      place;            // `agents/dev`
+    std::string      place;            // `agents/dev`; beneath that, as a digest, what else was asked: an answer lets just that
     bool             own { false };    // it is their own
     As               of {};            // it is about this run, which may be theirs
     std::string      named;            // what they call it, where they are told that it is not there
-    std::string      what;             // for whoever answers a question about it
+    std::string      what;             // all that would be done, for whoever answers a question about it: how long one may be
+                                       // is the system's to say
 };
 
 // A program that runs, or ran.

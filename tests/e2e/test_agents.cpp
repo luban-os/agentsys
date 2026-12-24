@@ -143,9 +143,11 @@ E2E Agents__AnAnswerLetsWhatWasAskedAndNothingElse{"Agents.AnAnswerLetsWhatWasAs
     // What moves on a terminal is said, and does not happen.
     static_cast<void>(asks("agent-set", {{"name", "dev"}, {"purpose", "x\x1b[2K\rmake agent dev: its program true"}}));
     expect(words.back().contains("\\u001b[2K\\r")) << words.back();
-    // One that would not be read to its end is not asked.
+    // Nor is one asked about that would not be said.
+    t.system.there = {run_of(3, "dev")};
     const auto before = places.size();
-    expect(t.ask("agent-set", {{"name", "dev"}, {"program", {"sh", "-c", std::string(5000, 'x')}}}, admin).error().front().what.contains("nobody reads") && eq(places.size(), before));
+    expect(t.ask("agent-tell", {{"name", "dev"}, {"text", std::string(5000, 'x')}}, admin).error().front().what.contains("is longer than") && eq(places.size(), before));
+    t.system.there = {};
 
     // To start one is to start what it is now.
     const auto started = asks("want", {{"name", "dev"}, {"variables", {"LD_PRELOAD=x"}}});

@@ -95,9 +95,6 @@ std::string words_of(const Json& with) {
     return out;
 }
 
-// A question is answered by who has read it: one that is longer is not asked.
-constexpr std::size_t kRead = 4000;
-
 // Whether somebody is that agent, or was started by it, however far above them.
 bool is_or_acts_for(const Asker& who, std::string_view name) {
     const auto is = [&](const openas::Actor& one) { return one.kind == openas::Kind::agent && one.name == name; };
@@ -201,7 +198,6 @@ Answer Agents::All::define(std::string_view asked, const std::string& name, cons
     if (is_or_acts_for(who, name) && !who.owns) return refused(called, "does not change what it is itself: the owner does");
     const auto does = asked == "agent-new" ? "make" : asked == "agent-set" ? "change" : "remove";
     const auto words = asked == "agent-remove" ? std::string{} : words_of(with);
-    if (words.size() > kRead) return refused(called, std::format("is said in more than {} bytes, which nobody reads before they answer", kRead));
     if (const auto yes = system_.judge(who, {.verb = starts_beside(asked, with, who) ? "run.beside" : verb_of(asked), .place = asked == "agent-remove" ? place_of(name) : exactly(place_of(name), with),
                                              .own = asked == "agent-set" && starts_the_owner(name, who), .named = called, .what = std::format("{} agent {}{}{}", does, name, words.empty() ? "" : ": ", words)}); !yes) return std::unexpected(yes.error());
     if (asked == "agent-new") return roster_.make(name, with, openas::format(who.who));
@@ -234,7 +230,6 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
     const bool own    = asked == "agent-fork" && name == who.agent();
     const bool beside = starts_beside(asked, with, who);
     const auto more   = words_of(with);
-    if (more.size() > kRead) return refused(called, std::format("is said in more than {} bytes, which nobody reads before they answer", kRead));
     if (const auto yes = system_.judge(who, {.verb = beside ? "run.beside" : verb_of(asked), .place = exactly(place_of(name), with), .own = own && !beside, .named = called,
                                              .what = asked == "agent-fork" ? std::format("fork agent {} as {}{}{}", name, word_of(as), more.empty() ? "" : ": ", more) : std::format("give the self of agent {} into {}", name, word_of(to))}); !yes) return std::unexpected(yes.error());
     if (asked == "agent-export") {
@@ -281,7 +276,7 @@ Answer Agents::All::tell(const std::string& name, const std::string& text, const
     const auto at     = roster_.at_work(name);
     const bool named  = is_agent(home_, name);
     if (!at) return refused(called, named && system_.sees(who, place_of(name)) ? "is not at work" : std::string{kNotThere}, named ? std::format("luban run --as {}", name) : "luban agent");
-    if (text.size() > kRead) return refused("what was said", std::format("is longer than {} bytes", kRead), "write it to a file, and say where that is");
+    if (text.size() > kSaid) return refused("what was said", std::format("is longer than {} bytes", kSaid), "write it to a file, and say where that is");
     if (const auto yes = system_.judge(who, {.verb = "agent.tell", .place = exactly(named ? place_of(name) : std::format("{}/{}", at::runs, at->id), {{"text", text}}), .of = at->id, .named = called,
                                              .what = std::format("say to agent {}: {}", name, in_one_line(text))}); !yes) return std::unexpected(yes.error());
     return control_.say(*at, who, text).transform([&] { return Json{{"run", at->id}}; });

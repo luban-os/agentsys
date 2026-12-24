@@ -12,6 +12,8 @@ export import luban.agentsys.identity;
 
 export namespace luban::agentsys {
 
+inline constexpr std::size_t kSaid = 4000;    // bytes that are said to an agent at once
+
 class Control {
 public:
     Control(Selves& selves, Experience& experience) : home_(selves.home()), system_(selves.system()), experience_(experience), life_(selves) {}
@@ -88,7 +90,6 @@ constexpr auto kSoon          = 15s;    // one that ends sooner after its start 
 constexpr auto kRecent        = 5min;
 constexpr auto kAgain         = 5s;     // between looks at the runs where nothing was heard of them
 constexpr std::size_t kFailures = 5;
-constexpr std::size_t kSaid     = 4000;    // bytes that are said to an agent at once
 
 // As a person writes: the line, and then the key that sends it. A program takes what comes all at once for something
 // pasted, and would wait for more. It is one line, whoever's words are in it: a key among them would send what comes
@@ -175,7 +176,6 @@ void Control::did(const std::string& name, const std::string& what) {
 Result<void> Control::say(const Run& at, const Asker& who, std::string_view text) {
     const auto called = std::format("run {}", at.id);
     if (text.empty()) return refused("nothing", "was said");
-    if (text.size() > kSaid) return refused("what was said", std::format("is longer than {} bytes", kSaid), "write it to a file, and say where that is");
     if (!at.terminal) return refused(called, "has no terminal that can be written to: it is at that of whoever started it", "luban run --detach");
     if (system_.attended(at.id)) return refused(called, "has a person at its terminal, who would be interrupted");
     auto line = told_by(openas::short_form(who.who), text);
