@@ -21,7 +21,7 @@ public:
     // Once in a while, by one thread. `news`: something happened since the last time.
     void look(bool news);
     // Looks at the runs now, so that every agent's history has what ran meanwhile.
-    void catch_up();
+    Result<void> catch_up();
     // Whether there is an agent this is to see to.
     bool stays();
 
@@ -52,7 +52,7 @@ private:
         std::vector<std::string>       variables {};                    // it is started with; none: those of the service
     };
     Result<RunId>                  start(const Identity& agent, bool goes_on, const std::vector<std::string>& variables);
-    void                           see();    // under the lock, as what follows
+    Result<void>                   see();    // under the lock, as what follows
     // It is in this run from now on.
     void                           begins(Kept& kept, RunId run);
     void                           converse(const Identity& agent, Kept& kept, bool news);
@@ -150,7 +150,9 @@ Result<RunId> Control::want(const std::string& name, std::vector<std::string> va
     k.failed.clear();
     k.why.clear();
     if (!variables.empty()) k.variables = std::move(variables);
-    all_ = system_.runs(true, {});
+    auto all = system_.runs(true, {});
+    if (!all) return std::unexpected(all.error());
+    all_ = std::move(*all);
     const auto before = latest(name);
     if (before && before->active) return before->id;
     const auto started = start(**agent, is_body(before, **agent), k.variables);
@@ -190,18 +192,21 @@ Result<void> Control::say(const Run& at, const Asker& who, std::string_view text
     return {};
 }
 
-// Under the lock.
-void Control::see() {
-    all_    = system_.runs(true, {});
+// Under the lock. Where the runs cannot be told, all is as it was, and they are looked at again.
+Result<void> Control::see() {
+    auto all = system_.runs(true, {});
+    if (!all) return stale_ = true, std::unexpected(all.error());
+    all_    = std::move(*all);
     looked_ = Clock::now();
     stale_  = false;
     life_.saw(all_);
     experience_.saw(all_);
+    return {};
 }
 
-void Control::catch_up() {
+Result<void> Control::catch_up() {
     const std::scoped_lock held{lock_};
-    see();
+    return see();
 }
 
 void Control::look(bool news) {
@@ -211,7 +216,8 @@ void Control::look(bool news) {
     const std::scoped_lock held{lock_};
     const bool gone = std::ranges::any_of(kept_ | std::views::values, [](const Kept& k) { return k.terminal && k.terminal->ended(); });
     // What those did that are not always there is looked for as well: once at the beginning, and when something happened.
-    if (stale_ || news || gone || (stays_ && Clock::now() - looked_ > kAgain)) see();
+    if (stale_ || news || gone || (stays_ && Clock::now() - looked_ > kAgain))
+        if (!see()) return;    // who is there is not known: nobody is started, and nothing is said of anybody
     stays_ = false;
     for (const auto& agent : always) {
         auto&      k = kept_[agent.name];

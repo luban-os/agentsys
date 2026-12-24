@@ -22,7 +22,7 @@ public:
     Answer remove(const std::string& name) const;
 
     // The run an agent does now, by its name, by the one it has while it runs (`omp-12`) or by the number of its run.
-    std::optional<Run> at_work(const std::string& called) const;
+    Result<std::optional<Run>> at_work(const std::string& called) const;
 
 private:
     Home        home_;
@@ -55,26 +55,31 @@ Json now_of(const Run& r) {
 
 }  // namespace
 
-std::optional<Run> Roster::at_work(const std::string& called) const {
-    for (auto& r : system_.runs(false, {}) | std::views::reverse)
-        if (is_agents(r) && (r.who.name == called || std::to_string(r.id) == called)) return std::move(r);
-    return std::nullopt;
+Result<std::optional<Run>> Roster::at_work(const std::string& called) const {
+    return system_.runs(false, {}).transform([&](const std::vector<Run>& all) -> std::optional<Run> {
+        for (const auto& r : all | std::views::reverse)
+            if (is_agents(r) && (r.who.name == called || std::to_string(r.id) == called)) return r;
+        return std::nullopt;
+    });
 }
 
 Answer Roster::list(const Asker& who) const {
     Json out = Json::array();
     const auto running = system_.runs(false, {});
-    const auto named   = agents_of(home_);
+    if (!running) return std::unexpected(running.error());
+    const auto its = who.run ? system_.runs(false, who.run) : running;
+    if (!its) return std::unexpected(its.error());
+    const auto named = agents_of(home_);
     for (const auto& name : named) {
         if (!system_.sees(who, std::format("{}/{}", at::agents, name))) continue;
         const auto is  = identity_of(home_, name);
         Json       one = is && *is ? to_json(**is) : Json{{"name", name}, {"named", true}};
         if (!is) one["why"] = text_of(is.error());
-        for (const auto& r : running)
+        for (const auto& r : *running)
             if (is_agents(r) && r.who.name == name) one.update(now_of(r));
         out.push_back(std::move(one));
     }
-    for (const auto& r : who.run ? system_.runs(false, who.run) : running) {
+    for (const auto& r : *its) {
         if (!is_agents(r) || std::ranges::contains(named, r.who.name)) continue;
         Json one {{"name", r.who.name}, {"named", false}, {"program", r.arguments}, {"in", r.in}};
         one.update(now_of(r));
@@ -90,7 +95,9 @@ Answer Roster::one(const std::string& name, const std::string& why_not) const {
     auto out = to_json(**is);
     out["home"]       = plain(home_.agent(name));
     out["definition"] = plain(home_.definition(name));
-    if (const auto r = at_work(name)) out.update(now_of(*r));
+    const auto r = at_work(name);
+    if (!r) return std::unexpected(r.error());
+    if (*r) out.update(now_of(**r));
     else if (!why_not.empty()) out["why"] = why_not;
     return out;
 }
@@ -129,7 +136,9 @@ Answer Roster::change(const std::string& name, const Json& with) const {
 
 Answer Roster::remove(const std::string& name) const {
     if (!is_agent(home_, name)) return refused(std::format("agent {}", name), std::string{kNotThere});
-    if (const auto r = at_work(name)) return refused(std::format("agent {}", name), std::format("is at work in run {}", r->id), std::format("luban stop {}", r->id));
+    const auto r = at_work(name);
+    if (!r) return std::unexpected(r.error());
+    if (*r) return refused(std::format("agent {}", name), std::format("is at work in run {}", (*r)->id), std::format("luban stop {}", (*r)->id));
     const auto held = selves_.hold();
     std::error_code ec;
     fs::remove_all(home_.agent(name), ec);

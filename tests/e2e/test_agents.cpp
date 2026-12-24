@@ -264,6 +264,23 @@ E2E Agents__OneThatDoesNotStayIsNotStartedForEver{"Agents.OneThatDoesNotStayIsNo
     expect(eq(t.said("want", {{"name", "admin"}})["run"], 6));
 }};
 
+E2E Agents__ThatTheRunsCannotBeToldIsNotThatThereAreNone{"Agents.ThatTheRunsCannotBeToldIsNotThatThereAreNone", tag{"agents"}, clause{"AGENTS-CONTROL"}, clause{"AGENTS-ROSTER"}, [] {
+    There t;
+    t.said("agent-set", {{"name", "admin"}, {"program", {"omp"}}});
+    t.agents.look(true);
+    expect(fatal(eq(t.system.started.size(), 1uz) && t.agents.stays()));
+    t.system.there   = {run_of(1, "admin")};
+    t.system.listing = [](bool, As) -> Result<std::vector<Run>> { return refused("the manager", "does not answer"); };
+    for (int i = 0; i < 3; ++i) t.agents.look(true);
+    expect(eq(t.system.started.size(), 1uz) && t.agents.stays()) << "another is not started for that";
+    for (const auto& asked : {"agents", "agent-history", "agent-tell", "want"})
+        expect(t.ask(asked, {{"name", "admin"}, {"text", "x"}}).error().front().where == "the manager") << asked;
+    expect(!t.ask("agents") && !t.ask("agent-remove", {{"name", "admin"}}));
+    t.system.listing = [&](bool, As) { return t.system.there; };
+    t.agents.look(false);
+    expect(eq(t.said("agents", {{"name", "admin"}})["run"], 1) && eq(t.history("admin"), (Words{"made", "began"})));
+}};
+
 E2E Agents__OneThatCannotBeStartedIsSaidOnce{"Agents.OneThatCannotBeStartedIsSaidOnce", tag{"agents"}, clause{"AGENTS-CONTROL"}, [] {
     There t;
     t.said("agent-set", {{"name", "admin"}, {"program", {"omp"}}});

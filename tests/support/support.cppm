@@ -16,7 +16,7 @@ public:
     // ── what it answers: set what a case needs ──────────────────────
     std::function<Result<void>(const Asker&, const Would&)> judging  = [](const Asker&, const Would&) -> Result<void> { return {}; };
     std::function<bool(const Asker&, std::string_view)>     seeing   = [](const Asker&, std::string_view) { return true; };
-    std::function<std::vector<Run>(bool, As)>               listing  = [this](bool, As) { return there; };
+    std::function<Result<std::vector<Run>>(bool, As)>       listing  = [this](bool, As) { return there; };
     std::function<Result<RunId>(const Start&)>              starting = [this](const Start&) -> Result<RunId> { return ++last_run; };
     std::function<bool(RunId)>                              attending = [](RunId) { return false; };
     std::function<std::shared_ptr<Terminal>(RunId)>         terminals = [](RunId) { return std::shared_ptr<Terminal>{}; };
@@ -50,7 +50,7 @@ public:
 
     Result<void> judge(const Asker& who, const Would& would) override { return judging(who, would); }
     bool         sees(const Asker& who, std::string_view place) override { return seeing(who, place); }
-    std::vector<Run> runs(bool ended, As as) override { return listing(ended, as); }
+    Result<std::vector<Run>> runs(bool ended, As as) override { return listing(ended, as); }
     Result<RunId>    start(const Start& start) override {
         keep(started, start);
         return starting(start);

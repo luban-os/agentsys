@@ -108,7 +108,8 @@ public:
     virtual Result<void> judge(const Asker& who, const Would& would) = 0;
     virtual bool         sees(const Asker& who, std::string_view place) = 0;
 
-    virtual std::vector<Run>          runs(bool ended, As as) = 0;
+    // Those that run, and with `ended` those that ran; that they cannot be told is not that there are none.
+    virtual Result<std::vector<Run>>  runs(bool ended, As as) = 0;
     virtual Result<RunId>             start(const Start& start) = 0;                       // by the system's own word
     virtual bool                      attended(RunId run) = 0;                             // a person is at its terminal
     virtual std::shared_ptr<Terminal> terminal(RunId run) = 0;                             // nothing: it cannot be reached

@@ -116,7 +116,11 @@ struct Agents::All {
     Answer tell(const std::string& name, const std::string& text, const Asker& who);
 
     // An agent whose system it is answers for it, but where it is not there: a person puts it there.
-    bool starts_the_owner(const std::string& name, const Asker& who) const { return !who.run && who.owner.kind == openas::Kind::agent && who.owner.name == name && !roster_.at_work(name); }
+    bool starts_the_owner(const std::string& name, const Asker& who) const {
+        if (who.run || who.owner.kind != openas::Kind::agent || who.owner.name != name) return false;
+        const auto at = roster_.at_work(name);
+        return at && !*at;
+    }
 
     Home       home_;
     System&    system_;
@@ -212,7 +216,7 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
     const auto called = std::format("agent {}", name);
     const auto by     = openas::format(who.who);
     // It is looked at as far as it has come: what ran since somebody looked last belongs to it.
-    control_.catch_up();
+    if (const auto seen = control_.catch_up(); !seen) return std::unexpected(seen.error());
     if (asked == "agent-history") {
         if (!system_.sees(who, place_of(name)) || !is_agent(home_, name)) return refused(called, std::string{kNotThere});
         const auto self = selves_.of(name);
@@ -273,8 +277,10 @@ Answer Agents::All::bring(const std::string& from, const std::string& as, const 
 
 Answer Agents::All::tell(const std::string& name, const std::string& text, const Asker& who) {
     const auto called = std::format("agent {}", name);
-    const auto at     = roster_.at_work(name);
-    const bool named  = is_agent(home_, name);
+    const auto there  = roster_.at_work(name);
+    if (!there) return std::unexpected(there.error());
+    const auto& at    = *there;
+    const bool  named = is_agent(home_, name);
     if (!at) return refused(called, named && system_.sees(who, place_of(name)) ? "is not at work" : std::string{kNotThere}, named ? std::format("luban run --as {}", name) : "luban agent");
     if (text.size() > kSaid) return refused("what was said", std::format("is longer than {} bytes", kSaid), "write it to a file, and say where that is");
     if (const auto yes = system_.judge(who, {.verb = "agent.tell", .place = exactly(named ? place_of(name) : std::format("{}/{}", at::runs, at->id), {{"text", text}}), .of = at->id, .named = called,
