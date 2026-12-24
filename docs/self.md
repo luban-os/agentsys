@@ -94,7 +94,9 @@ A receiver reads all of it and checks the whole history before it changes anythi
 somebody is asked about is what was read, by its digest. A number it does not hold is put under the name of the self, or
 another; a name that another self holds is refused. A number it holds is replaced by the rule of going on, part by part
 and the self last: one that is ended between two parts holds the self it had, and brings the rest when it is brought
-again. A skill that is there, that what is brought does not have, and that could not have been given, stays. So does a
+again. A part that what is brought does not have is replaced by an empty one. Where two names cannot be exchanged in one
+step, the old part is moved aside before the new one is moved in; a receiver that was ended between the two moves the new
+one in, or the old one back where the new one is not whole, before it does anything else with that agent. A skill that is there, that what is brought does not have, and that could not have been given, stays. So does a
 file of a skill that is there, and that the filter turned into the one that is brought, as skills were once given.
 
 A definition that is already there stays, and so do the files of the body. Of one that is brought the receiver takes

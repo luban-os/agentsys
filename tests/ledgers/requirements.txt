@@ -9,7 +9,7 @@ AGENTS-SELF
 # a fork is another self, from where its parent had come, with what is passed and nothing private
 AGENTS-FORK
 # a self is given with nothing secret added, each of its skills whole or not at all and that said, and replaces one here
-# only where it goes on from it; what would act by itself is not brought
+# only where it goes on from it; what would act by itself is not brought; one that is ended at any step loses no self
 AGENTS-CARRY
 # what was learnt is found again by rules; what is private stays, and what does not read is not written over
 AGENTS-MEMORY

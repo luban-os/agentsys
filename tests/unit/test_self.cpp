@@ -85,6 +85,62 @@ std::string in_the_recipe(const fs::path& path) { return Json(fs::absolute(path)
 
 using Words = std::vector<std::string>;
 
+// The process is gone: nothing of what it was doing runs after this.
+struct Ended {};
+
+// An import that replaces `dev` where no two names can be exchanged, ended after its step `last`. One of the two is
+// found, by a program that goes on and by one that starts, each part of it the old or the new one; and bringing the same
+// again ends with all that was brought. The steps: the skills aside and the new ones in (1, 2), the memory so (3, 4),
+// the definition (5), the self so (6, 7).
+void ended_after(int last) {
+    for (const bool restarted : {false, true}) {
+        Machine a {restarted ? "a-restarted" : "a"}, b {restarted ? "b-restarted" : "b"};
+        const fs::path one = a.home.root / "one", two = a.home.root / "two";
+        a.learn("fetch first");
+        give_dev_a_skill(a, "tag", "Tag a release.");
+        write(a.home.agent("dev") / "home/profile", "p");
+        expect(fatal(a.selves.give("dev", one).has_value() && bring(b, one, "owner").has_value()));
+        b.learn("never force");
+        give_dev_a_skill(b, "paint", "Paint a wall.");
+        write(b.home.definition("dev"), "purpose = \"release\"\n");
+        expect(fatal(b.selves.give("dev", two).has_value()));
+        const auto before = content(a.history()), number = a.selves.of("dev")->number;
+        const auto given  = read_given(two);
+        expect(fatal(given.has_value())) << why(given);
+
+        int  taken = 0;
+        bool ended = false;
+        try {
+            Selves going {a.home, a.system, {.exchanges = false, .taken = [&] { if (++taken == last) throw Ended{}; }}};
+            static_cast<void>(going.bring(*given, "owner"));
+        } catch (const Ended&) {
+            ended = true;
+        }
+        expect(fatal(ended)) << "there is such a step";
+
+        std::optional<Selves> anew;
+        if (restarted) {
+            anew.emplace(a.home, a.system);
+            for (const auto* part : {"self", "memory.json", "skills"}) expect(fatal(fs::exists(a.home.agent("dev") / part))) << last << part;
+        }
+        Selves&    selves = anew ? *anew : a.selves;
+        const auto self   = selves.of("dev");
+        expect(fatal(self.has_value())) << last << why(self);
+        expect(eq(self->number, number)) << "it is not made anew";
+        expect(eq(content(a.history()), last < 6 ? before : content(b.history()))) << last;
+        expect(eq(skills_in(a.home.skills("dev")), (Words{"paint", "tag"}))) << last;
+        expect(eq(lessons_of(a.home.memory("dev")), last < 3 ? Words{"fetch first"} : Words{"fetch first", "never force"})) << last;
+        expect(eq(fs::exists(a.home.definition("dev")), last >= 5)) << last;
+
+        const auto again = selves.bring(*given, "owner");
+        expect(fatal(again.has_value())) << last << why(again);
+        expect(eq(again->anew, last < 6)) << last;
+        expect(eq(content(a.history()), content(b.history())) && eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "never force"})));
+        expect(eq(skills_in(a.home.skills("dev")), (Words{"paint", "tag"})) && content(a.home.definition("dev")).contains("release"));
+        expect(eq(content(a.home.agent("dev") / "home/profile"), "p"));
+    }
+}
+
 }  // namespace
 
 // ── a self ───────────────────────────────────────────────────────────
@@ -570,6 +626,43 @@ UTest Carry__OneThatWasEndedIsBroughtByBringingItAgain{"Carry.OneThatWasEndedIsB
     expect(fatal(again.has_value())) << why(again);
     expect(again->anew && eq(content(a.history()), content(b.history())) && eq(skills_in(a.home.skills("dev")), Words{"tag"}));
     expect(eq(content(a.home.agent("dev") / "home/profile"), "p") && no_leftovers(a.home));
+}};
+
+UTest Carry__EndedAfterTheSkillsWereMovedAside{"Carry.EndedAfterTheSkillsWereMovedAside", tag{"self"}, clause{"AGENTS-CARRY"}, [] { ended_after(1); }};
+UTest Carry__EndedAfterTheNewSkillsWereIn{"Carry.EndedAfterTheNewSkillsWereIn", tag{"self"}, clause{"AGENTS-CARRY"}, [] { ended_after(2); }};
+UTest Carry__EndedAfterTheMemoryWasMovedAside{"Carry.EndedAfterTheMemoryWasMovedAside", tag{"self"}, clause{"AGENTS-CARRY"}, [] { ended_after(3); }};
+UTest Carry__EndedAfterTheNewMemoryWasIn{"Carry.EndedAfterTheNewMemoryWasIn", tag{"self"}, clause{"AGENTS-CARRY"}, [] { ended_after(4); }};
+UTest Carry__EndedAfterTheDefinitionWasIn{"Carry.EndedAfterTheDefinitionWasIn", tag{"self"}, clause{"AGENTS-CARRY"}, [] { ended_after(5); }};
+UTest Carry__EndedAfterTheSelfWasMovedAside{"Carry.EndedAfterTheSelfWasMovedAside", tag{"self"}, clause{"AGENTS-CARRY"}, [] { ended_after(6); }};
+UTest Carry__EndedAfterTheNewSelfWasIn{"Carry.EndedAfterTheNewSelfWasIn", tag{"self"}, clause{"AGENTS-CARRY"}, [] { ended_after(7); }};
+
+UTest Carry__WhereTheNewOneIsNotWholeTheOldOneComesBack{"Carry.WhereTheNewOneIsNotWholeTheOldOneComesBack", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    a.learn("fetch first");
+    const auto history = content(a.history());
+    const auto left    = a.home.agents() / ".dev.1.0";
+    fs::create_directories(left);
+    fs::rename(a.home.self("dev"), left / "self.was");
+    write(left / "self/self.json", "{}");
+    const auto self = a.selves.of("dev");
+    expect(fatal(self.has_value())) << why(self);
+    expect(eq(content(a.history()), history) && no_leftovers(a.home));
+}};
+
+UTest Carry__WhatWasRemovedElsewhereIsRemovedHere{"Carry.WhatWasRemovedElsewhereIsRemovedHere", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"}, b {"b"};
+    a.learn("fetch first");
+    give_dev_a_skill(a, "tag", "Tag a release.");
+    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
+    expect(remove_skill(b.home.skills("dev"), "tag").has_value());
+    fs::remove(b.home.memory("dev"));
+    b.learn("its own", "x", false, "other");
+    expect(b.selves.add("dev", Entry::Kind::meaning, "skill", {{"name", "tag"}, {"standing", "gone"}}).has_value());
+    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
+    const auto back = bring(a, temp_dir() / "two", "owner");
+    expect(fatal(back.has_value())) << why(back);
+    expect(skills_in(a.home.skills("dev")).empty() && lessons_of(a.home.memory("dev")).empty() && no_leftovers(a.home));
 }};
 
 UTest Carry__WhatWasReadIsWhatIsBrought{"Carry.WhatWasReadIsWhatIsBrought", tag{"self"}, clause{"AGENTS-CARRY"}, clause{"AGENTS-JUDGED"}, [] {

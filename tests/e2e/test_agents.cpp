@@ -355,6 +355,19 @@ E2E Agents__TheOwnerSeesWhatTheyShouldKnow{"Agents.TheOwnerSeesWhatTheyShouldKno
     expect(eq(t.said("notices").size(), 20uz));
 }};
 
+E2E Agents__NothingOfARemovedOneComesBack{"Agents.NothingOfARemovedOneComesBack", tag{"agents"}, clause{"AGENTS-CARRY"}, [] {
+    There t;
+    t.said("agent-new", {{"name", "dev"}});
+    const auto number = t.said("agent-history", {{"name", "dev"}})["number"];
+    // As one that was ended while it replaced the self left it.
+    const auto left = t.home.agents() / ".dev.1.0";
+    fs::create_directories(left);
+    fs::copy(t.home.self("dev"), left / "self.was", fs::copy_options::recursive);
+    t.said("agent-remove", {{"name", "dev"}});
+    t.said("agent-new", {{"name", "dev"}});
+    expect(ne(t.said("agent-history", {{"name", "dev"}})["number"], number));
+}};
+
 E2E Agents__OneIsForkedAndGoesOnElsewhere{"Agents.OneIsForkedAndGoesOnElsewhere", tag{"agents"}, clause{"AGENTS-FORK"}, clause{"AGENTS-CARRY"}, [] {
     There here;
     here.said("agent-new", {{"name", "dev"}, {"purpose", "to test"}, {"program", {"omp"}}});

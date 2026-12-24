@@ -143,6 +143,7 @@ Answer Roster::remove(const std::string& name) const {
     std::error_code ec;
     fs::remove_all(home_.agent(name), ec);
     if (ec) return refused(std::format("agent {}", name), ec.message());
+    selves_.removed(name);
     // Another of that name begins with none of its standing.
     auto       tracks = read_tracks(read_file(home_.tracks()).value_or(std::nullopt).value_or(""));
     const auto own    = track_of(name, {});

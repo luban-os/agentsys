@@ -69,10 +69,18 @@ struct Brought {
     bool        further { false };    // what is here went on from where what was brought ends
 };
 
+// How what is brought takes the place of what is here: name by name, one step after another. A case takes the exchange
+// away, and ends the process after any step.
+struct Steps {
+    bool                  exchanges { true };    // two names change places in one step where the system can
+    std::function<void()> taken {};              // after each step
+};
+
 // The selves of a system's agents. A program has one: what a self is made of is changed through it, or while it is held.
 class Selves {
 public:
-    Selves(Home home, System& system) : home_(std::move(home)), system_(system) {}
+    // A replacement that another was ended in is finished before anything else is asked of it.
+    Selves(Home home, System& system, Steps steps = {});
 
     const Home& home() const { return home_; }
     System&     system() const { return system_; }
@@ -94,10 +102,14 @@ public:
     // looks after the system; one that is here is replaced only by what goes on from here. Nothing of it acts by itself:
     // where its program runs, and that it is always there, is not brought.
     Result<Brought> bring(const Given& given, std::string_view by, std::string_view name = {});
+    // An agent was removed: what is left beside it of a replacement goes too, and none of it comes back to another of
+    // that name.
+    void removed(std::string_view name);
 
 private:
     Home                         home_;
     System&                      system_;
+    Steps                        steps_;
     mutable std::recursive_mutex lock_;
 };
 
@@ -126,6 +138,8 @@ constexpr std::string_view kKinds[]   = {"fact", "meaning"};
 constexpr std::string_view kOrigins[] = {"made", "forked", "brought"};
 // What in an agent's directory is its self. All else there is its definition, or its body's, and stays where it is.
 constexpr std::string_view kOfASelf[] = {"self", "memory.json", "skills"};
+// The order in which what was built takes its place: all that goes with the self before the self.
+constexpr std::string_view kInOrder[] = {"skills", "memory.json", "agent.toml", "self"};
 
 bool is_hex(std::string_view text, std::size_t size) { return text.size() == size && text.find_first_not_of("0123456789abcdef") == text.npos; }
 
@@ -204,9 +218,46 @@ Result<void> write_new_self(const fs::path& directory, const Json& head, Json wi
     return put(directory / kHistory, written_entry(first) + "\n");
 }
 
+bool there(const fs::path& at) {
+    std::error_code none;
+    return fs::exists(fs::symlink_status(at, none));
+}
+
+// The directories that are beside the agents of what was being built for one, or replaced.
+std::vector<fs::path> left_beside(const Home& home, std::string_view name) {
+    const auto            begins = std::format(".{}.", name);
+    std::vector<fs::path> out;
+    std::error_code       none;
+    for (const auto& one : fs::directory_iterator{home.agents(), none})
+        if (one.path().filename().string().starts_with(begins)) out.push_back(one.path());
+    return out;
+}
+
+// Where a part was moved aside for the new one, and the process ended before that was there, the new one takes the
+// place where it stands whole, and else the old one comes back. This is done before anything else is made of the agent:
+// one of the two is always found. Under the lock.
+Result<void> finish_replacing(const Home& home, std::string_view name) {
+    std::error_code none;
+    if (!fs::is_directory(home.agent(name), none)) return {};
+    for (const auto& left : left_beside(home, name)) {
+        bool begun = false;
+        for (const auto part : kOfASelf) {
+            const auto at = home.agent(name) / part, old = left / std::format("{}.was", part), anew = left / part;
+            if (!there(old)) continue;
+            begun = true;
+            if (there(at)) continue;
+            const bool whole = there(anew) && (part != "self" || stored_in(anew));
+            if (const auto moved = disk::rename(whole ? anew : old, at, false); !moved) return refused(at.string(), moved.error().message());
+        }
+        if (begun) fs::remove_all(left, none);    // each part is in its place
+    }
+    return {};
+}
+
 // The self of an agent as it is on the disk; one is made where there is none. Under the lock.
 Result<Stored> stored_of(const Home& home, System& system, std::string_view name, std::string_view by) {
     if (!is_agents_name(name)) return refused(std::format("agent {}", name), "is no name of an agent");
+    if (const auto done = finish_replacing(home, name); !done) return std::unexpected(done.error());
     const auto      at = home.self(name);
     std::error_code wrong;
     const auto      type = fs::symlink_status(at, wrong).type();
@@ -236,11 +287,9 @@ Json cleaned(System& system, Json json) {
 Result<fs::path> aside(const Home& home, std::string_view name) {
     std::error_code wrong;
     fs::create_directories(home.agents(), wrong);
-    // What one that was ended left there is a copy, or was replaced.
-    std::vector<fs::path> left;
-    for (const auto& one : fs::directory_iterator{home.agents(), wrong})
-        if (one.path().filename().string().starts_with(std::format(".{}.", name))) left.push_back(one.path());
-    for (const auto& one : left) fs::remove_all(one, wrong);
+    // What one that was ended left there is a copy, or was replaced, once nothing of the agent is only there.
+    if (const auto done = finish_replacing(home, name); !done) return std::unexpected(done.error());
+    for (const auto& one : left_beside(home, name)) fs::remove_all(one, wrong);
     wrong.clear();
     for (int n = 0; n < 100 && !wrong; ++n)
         if (auto at = home.agents() / std::format(".{}.{}.{}", name, now(), n); fs::create_directory(at, wrong)) return at;
@@ -248,44 +297,41 @@ Result<fs::path> aside(const Home& home, std::string_view name) {
 }
 
 bool has_of_a_self(const Home& home, std::string_view name) {
-    std::error_code none;
-    return std::ranges::any_of(kOfASelf, [&](std::string_view part) { return fs::exists(fs::symlink_status(home.agent(name) / part, none)); });
+    return std::ranges::any_of(kOfASelf, [&](std::string_view part) { return there(home.agent(name) / part); });
 }
 
 // What was built takes the place of the agent's directory in one step where there is none. Where there is one, only what is
 // of the self is replaced, part by part, and the self itself last: ended between two, the agent is who it was, with all
 // that is its body's, and bringing the same again does the rest.
-Result<void> put_in_place(const Home& home, std::string_view name, const fs::path& built) {
+Result<void> put_in_place(const Home& home, std::string_view name, const fs::path& built, const Steps& steps) {
     const auto      to = home.agent(name);
     std::error_code wrong;
     const auto      type = fs::symlink_status(to, wrong).type();
     const auto      drop = [&](std::string why) {
-        fs::remove_all(built, wrong);
+        // What is not back in its place is all there is of it, and stays until it is.
+        if (finish_replacing(home, name)) fs::remove_all(built, wrong);
         return refused(to.string(), std::move(why));
     };
+    const auto step = [&](auto moved) {
+        if (moved && steps.taken) steps.taken();
+        return moved;
+    };
     if (type == fs::file_type::not_found) {
-        if (const auto moved = disk::rename(built, to, false); !moved) return drop(moved.error().message());
+        if (const auto moved = step(disk::rename(built, to, false)); !moved) return drop(moved.error().message());
         return {};
     }
     if (type != fs::file_type::directory) return drop("is a link, or no directory");
-    const auto there = [&](const fs::path& at) { return fs::exists(fs::symlink_status(at, wrong)); };
-    for (const auto part : kOfASelf | std::views::reverse) {
+    for (const auto part : kInOrder) {
         const auto anew = built / part, old = to / part;
-        if (there(anew) && there(old)) {
+        if (!there(anew) || (part == "agent.toml" && there(old))) continue;    // a definition that is here stays
+        const auto kept = built / std::format("{}.was", part);
+        if (there(old)) {
             // Where two names cannot be swapped in one step, the old one is moved aside first.
-            if (disk::exchange(anew, old)) continue;
-            const auto kept = built / std::format("{}.was", part);
-            if (const auto moved = disk::rename(old, kept, false); !moved) return drop(moved.error().message());
-            if (const auto moved = disk::rename(anew, old, false); !moved) return static_cast<void>(disk::rename(kept, old, false)), drop(moved.error().message());
-        } else if (there(anew)) {
-            if (const auto moved = disk::rename(anew, old, false); !moved) return drop(moved.error().message());
-        } else if (there(old)) {
-            if (const auto moved = disk::rename(old, built / std::format("{}.was", part), false); !moved) return drop(moved.error().message());
+            if (steps.exchanges && step(disk::exchange(anew, old))) continue;
+            if (const auto moved = step(disk::rename(old, kept, false)); !moved) return drop(moved.error().message());
         }
+        if (const auto moved = step(disk::rename(anew, old, false)); !moved) return static_cast<void>(disk::rename(kept, old, false)), drop(moved.error().message());
     }
-    for (const auto beside : {"agent.toml"})    // where there is none yet
-        if (there(built / beside) && !there(to / beside))
-            if (const auto moved = disk::rename(built / beside, to / beside, false); !moved) return drop(moved.error().message());
     fs::remove_all(built, wrong);
     return {};
 }
@@ -369,6 +415,7 @@ Result<std::string> definition_brought(std::string_view name, const Given& given
 // The name under which a number is here; nothing where it is not. A head that cannot be read may be that number's.
 Result<std::optional<std::string>> name_here(const Home& home, std::string_view number) {
     for (const auto& name : agents_of(home)) {
+        if (const auto done = finish_replacing(home, name); !done) return std::unexpected(done.error());
         const auto file = home.self(name) / kHead;
         const auto text = read_file(file);
         if (!text) return refused(file.string(), text.error());
@@ -414,11 +461,14 @@ Result<Problems> write_given(const Home& home, System& system, std::string_view 
 Result<void> write_brought(const Home& home, System& system, const Given& given, std::string_view history, std::string_view name, const fs::path& built) {
     if (auto done = put(built / "self" / kHead, given.head); !done) return done;
     if (auto done = put(built / "self" / kHistory, history); !done) return done;
-    if (given.memory)
-        if (auto done = put(built / "memory.json", *given.memory); !done) return done;
+    // What is here gets something that takes its place, if an empty one: nothing is moved away that has nothing to
+    // follow it, so that a replacement that was ended can always be finished.
+    std::error_code none;
+    if (given.memory || there(home.memory(name)))
+        if (auto done = put(built / "memory.json", given.memory ? *given.memory : written(Book{})); !done) return done;
+    if (there(home.skills(name))) fs::create_directories(built / "skills", none);
     if (auto done = bring_skills(system, given, built / "skills", home.skills(name)); !done) return done;
     // A definition that is here was written here, and stays.
-    std::error_code none;
     if (!given.definition || fs::exists(home.definition(name), none)) return {};
     return definition_brought(name, given).and_then([&](const std::string& toml) { return put(built / "agent.toml", toml); });
 }
@@ -521,6 +571,17 @@ Result<Given> read_given(const std::filesystem::path& directory) {
     return out;
 }
 
+Selves::Selves(Home home, System& system, Steps steps) : home_(std::move(home)), system_(system), steps_(std::move(steps)) {
+    // What cannot be finished now is said when that agent is asked for.
+    for (const auto& name : agents_of(home_)) static_cast<void>(finish_replacing(home_, name));
+}
+
+void Selves::removed(std::string_view name) {
+    const auto      held = hold();
+    std::error_code ignored;
+    for (const auto& one : left_beside(home_, name)) fs::remove_all(one, ignored);
+}
+
 Result<Self> Selves::of(std::string_view name, std::string_view by) {
     const auto held = hold();
     return stored_of(home_, system_, name, by).transform([](Stored stored) { return std::move(stored.self); });
@@ -554,6 +615,7 @@ Result<Self> Selves::fork(std::string_view parent, std::string_view name, const 
     if (!is_agent(home_, parent)) return refused(std::format("agent {}", parent), std::string{kNotThere});
     const auto from = of(parent);
     if (!from) return from;
+    if (const auto done = finish_replacing(home_, name); !done) return std::unexpected(done.error());
     if (has_of_a_self(home_, name)) return refused(std::format("agent {}", name), "has a self, or memory or skills of its own, already", "another name");
     const auto number = new_number();
     if (!number) return std::unexpected(number.error());
@@ -571,7 +633,7 @@ Result<Self> Selves::fork(std::string_view parent, std::string_view name, const 
         fs::remove_all(*built, ignored);
         return std::unexpected(done.error());
     }
-    if (auto placed = put_in_place(home_, name, *built); !placed) return std::unexpected(placed.error());
+    if (auto placed = put_in_place(home_, name, *built, steps_); !placed) return std::unexpected(placed.error());
     if (auto told = add(parent, Entry::Kind::fact, "forked", {{"name", name}, {"number", *number}}); !told) return std::unexpected(told.error());
     return of(name);
 }
@@ -638,7 +700,7 @@ Result<Brought> Selves::bring(const Given& given, std::string_view by, std::stri
         fs::remove_all(*built, ignored);
         return std::unexpected(done.error());
     }
-    if (auto placed = put_in_place(home_, to, *built); !placed) return std::unexpected(placed.error());
+    if (auto placed = put_in_place(home_, to, *built, steps_); !placed) return std::unexpected(placed.error());
     system_.note({{"what", "self brought"}, {"agent", to}, {"number", self.number}, {"by", system_.without_secrets(by)}, {"from", given.from}});
     return Brought{to, true};
 }
