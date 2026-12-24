@@ -75,6 +75,9 @@ bool no_leftovers(const Home& home) {
     return true;
 }
 
+// A path as a recipe has it: whole, and in quotes.
+std::string in_the_recipe(const fs::path& path) { return Json(fs::absolute(path).generic_string()).dump(); }
+
 using Words = std::vector<std::string>;
 
 }  // namespace
@@ -183,13 +186,13 @@ UTest Self__ALineThatWasNeverFinishedIsDropped{"Self.ALineThatWasNeverFinishedIs
     Machine m {"a"};
     m.learn("fetch first");
     const auto whole = content(m.history());
-    write(m.history(), whole + "{\"n\":3,\"before\":\"ab");
+    write(m.history(), whole + "{\"n\":3,\"before\":\"unfinished");
     const auto self = m.selves.of("dev");
     expect(fatal(self.has_value())) << why(self);
     expect(eq(self->history.size(), 2uz));
     m.learn("never force");
     const auto after = content(m.history());
-    expect(after.starts_with(whole) && after.ends_with("}\n") && !after.contains("\"ab"));
+    expect(after.starts_with(whole) && after.ends_with("}\n") && !after.contains("unfinished"));
     const auto read = m.selves.of("dev");
     expect(fatal(read.has_value())) << why(read);
     expect(eq(read->history.size(), 3uz));
@@ -263,7 +266,7 @@ UTest Fork__TakesWhatIsSaidAndNothingPrivate{"Fork.TakesWhatIsSaidAndNothingPriv
     expect(book->cases[0].judged && eq(book->last, 5u));
     expect(eq(skills_in(m.home.skills("all")), (Words{"paint", "tag"})));
     const auto recipe = content(recipe_in(m.home.skills("all"), "tag"));
-    expect(recipe.contains(std::filesystem::absolute(m.home.skills("all") / "tag").generic_string())) << recipe;
+    expect(recipe.contains(in_the_recipe(m.home.skills("all") / "tag"))) << recipe;
 
     const auto some = m.selves.fork("dev", "some", {.all = false, .words = {"git"}}, "owner");
     expect(fatal(some.has_value())) << why(some);
@@ -334,7 +337,7 @@ UTest Carry__WhereItIsNotItIsPutDownAsItWas{"Carry.WhereItIsNotItIsPutDownAsItWa
     expect(eq(content(b.history()), content(a.history())) && eq(content(b.home.self("dev") / "self.json"), content(a.home.self("dev") / "self.json")));
     expect(eq(lessons_of(b.home.memory("dev")), Words{"fetch first"}) && eq(content(b.home.definition("dev")), "purpose = \"release\"\n"));
     expect(eq(skills_in(b.home.skills("dev")), Words{"tag"}));
-    expect(content(recipe_in(b.home.skills("dev"), "tag")).contains(std::filesystem::absolute(b.home.skills("dev") / "tag").generic_string()));
+    expect(content(recipe_in(b.home.skills("dev"), "tag")).contains(in_the_recipe(b.home.skills("dev") / "tag")));
     expect(fatal(!b.system.noted.empty()));
     expect(eq(b.system.noted.back()["by"].get<std::string>(), "owner"));
     expect(b.selves.of("dev").has_value() && no_leftovers(b.home));
