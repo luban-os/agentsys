@@ -10,6 +10,8 @@ export namespace luban::agentsys {
 
 // A key, to this system: `sk-` and what follows it. Written as `<secret>`.
 std::string without_keys(std::string_view text);
+// Through no link that is there when it is asked: nobody else is at work in a case.
+std::optional<Tail> end_of_one(std::filesystem::path directory, std::string_view beneath, std::size_t most);
 
 class FakeSystem : public System {
 public:
@@ -73,6 +75,7 @@ public:
         keep(told, {.weight = weight, .kind = std::string{kind}, .place = std::move(place), .what = std::move(what)});
     }
     void        note(Json what) override { keep(noted, std::move(what)); }
+    std::optional<Tail> end_of(const std::filesystem::path& directory, std::string_view beneath, std::size_t most) override { return end_of_one(directory, beneath, most); }
     std::string without_secrets(std::string_view text) override { return hiding(text); }
 
 private:
@@ -90,6 +93,20 @@ private:
 module :private;
 
 namespace luban::agentsys {
+
+std::optional<Tail> end_of_one(std::filesystem::path at, std::string_view beneath, std::size_t most) {
+    namespace fs = std::filesystem;
+    std::error_code none;
+    for (const auto part : beneath | std::views::split('/')) {
+        at /= std::string_view{part};
+        if (fs::is_symlink(at, none)) return std::nullopt;
+    }
+    std::ifstream in {at, std::ios::binary};
+    const auto    size = fs::file_size(at, none);
+    if (!in || none) return std::nullopt;
+    if (size > most) in.seekg(static_cast<std::streamoff>(size - most));
+    return Tail{std::string{std::istreambuf_iterator<char>{in}, {}}, size <= most};
+}
 
 std::string without_keys(std::string_view text) {
     constexpr std::string_view kStarts = "sk-", kOf = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";

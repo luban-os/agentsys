@@ -94,6 +94,11 @@ struct Happened {
     std::uint64_t      last { 0 };    // the number of the last there is
     std::vector<Event> events;        // the weightiest first
 };
+// The end of a file.
+struct Tail {
+    std::string text;
+    bool        whole { false };    // it is all there is
+};
 // How the system is, in a line and by name: two of one name that differ are a change.
 struct State {
     std::string                                      line;
@@ -126,6 +131,9 @@ public:
     virtual void     happened(Weight weight, std::string_view kind, std::string place, std::string what) = 0;
     virtual void     note(Json what) = 0;                                                  // in the system's own record
 
+    // The end of a file beneath a directory, at most so long; nothing where there is none. What is beneath an agent may write
+    // in, while it is read as well: no link there is followed, whenever it is put there.
+    virtual std::optional<Tail> end_of(const std::filesystem::path& directory, std::string_view beneath, std::size_t most) = 0;
     // A text as it may be kept and told: with nothing secret in it.
     virtual std::string without_secrets(std::string_view text) = 0;
 };

@@ -14,6 +14,7 @@ struct Sessions {
     std::string program;
     std::string agent;        // whose home it is in; empty: the person's
     std::string directory;
+    std::string open;         // the directory it is beneath, or is, from which on an agent may write
 };
 std::vector<Sessions> sessions_of(const Home& home, System& system);
 
@@ -37,37 +38,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// A directory beneath a home, which an agent can write in: through no link, or it would be whatever that one says. What
-// is the first beneath a person's own home the person may have put elsewhere: an agent has it at that name, and cannot
-// change it for another.
-bool is_itself(const fs::path& home, std::string_view beneath, bool persons) {
+// A directory beneath another that an agent can write in: through no link, or it would be whatever that one says.
+bool is_itself(const fs::path& directory, std::string_view beneath) {
     std::error_code none;
-    auto            at = home;
-    bool            first = persons;
+    auto            at = directory;
     for (const auto part : beneath | std::views::split('/')) {
         at /= std::string_view{part};
-        if (!std::exchange(first, false) && fs::is_symlink(at, none)) return false;
+        if (fs::is_symlink(at, none)) return false;
     }
     return fs::is_directory(at, none);
-}
-
-// The end of a file beneath a directory, through no link: what is there may have been put there by anybody.
-struct Tail {
-    std::string text;
-    bool        whole { false };    // it is all there is
-};
-std::optional<Tail> end_of(const std::string& directory, std::string_view beneath, std::size_t most) {
-    auto at = fs::path{directory};
-    std::error_code none;
-    for (const auto part : beneath | std::views::split('/')) {
-        at /= std::string_view{part};
-        if (fs::is_symlink(at, none)) return std::nullopt;
-    }
-    std::ifstream in {at, std::ios::binary};
-    const auto    size = fs::file_size(at, none);
-    if (!in || none) return std::nullopt;
-    if (size > most) in.seekg(static_cast<std::streamoff>(size - most));
-    return Tail{std::string{std::istreambuf_iterator<char>{in}, {}}, size <= most};
 }
 
 // The end of a text that was filtered, at most so long: from where a line begins, where one does within it, else from
@@ -90,9 +69,13 @@ std::vector<Sessions> sessions_of(const Home& home, System& system) {
     std::error_code       none;
     const auto add = [&](const std::string& program, const std::string& agent, const std::string& said, const fs::path& its_home) {
         if (said.empty() || said == "private") return;
-        const bool at_home   = said.starts_with("~/");
-        auto       directory = at_home ? plain(its_home / said.substr(2)) : said;
-        if ((at_home ? is_itself(its_home, std::string_view{said}.substr(2), agent.empty()) : fs::is_directory(directory, none)) && !std::ranges::contains(out, directory, &Sessions::directory)) out.push_back({program, agent, std::move(directory)});
+        const auto directory = said.starts_with("~/") ? plain(its_home / said.substr(2)) : said;
+        // What is the first beneath a person's own home the person may have put elsewhere: an agent has it at that name, and
+        // cannot change it for another.
+        auto open = directory;
+        if (said.starts_with("~/")) open = agent.empty() ? plain(its_home / said.substr(2, said.find('/', 2) - 2)) : plain(its_home);
+        const auto beneath = std::string_view{directory}.substr(std::min(open.size() + 1, directory.size()));
+        if (is_itself(open, beneath) && !std::ranges::contains(out, directory, &Sessions::directory)) out.push_back({program, agent, directory, std::move(open)});
     };
     if (!home.person.empty())
         for (const auto& [program, manner] : manners) add(program, {}, manner.sessions, home.person);
@@ -146,7 +129,7 @@ Answer session(const Home& home, System& system, const std::string& file, std::s
     // secret is told by what stands before it.
     std::optional<Tail> read;
     for (const auto& of : sessions_of(home, system))
-        if (!read && file.starts_with(of.directory + "/")) read = end_of(of.directory, std::string_view{file}.substr(of.directory.size() + 1), bytes + kSessionReach + 1);
+        if (!read && file.starts_with(of.directory + "/")) read = system.end_of(of.open, std::string_view{file}.substr(of.open.size() + 1), bytes + kSessionReach + 1);
     if (!read) return refused(file, "cannot be read as it was listed");
     auto&      text   = read->text;
     const bool all    = read->whole && text.size() <= bytes;
