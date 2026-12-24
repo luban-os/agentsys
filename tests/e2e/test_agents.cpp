@@ -143,6 +143,18 @@ E2E Agents__AnAnswerLetsWhatWasAskedAndNothingElse{"Agents.AnAnswerLetsWhatWasAs
     // What moves on a terminal is said, and does not happen.
     static_cast<void>(asks("agent-set", {{"name", "dev"}, {"purpose", "x\x1b[2K\rmake agent dev: its program true"}}));
     expect(words.back().contains("\\u001b[2K\\r")) << words.back();
+    // What another begins with, what all are told from then on, and what runs by itself.
+    static_cast<void>(asks("agent-fork", {{"name", "dev"}, {"as", "dev2"}, {"words", {"git", "a key"}}, {"tick", "1m"}}));
+    expect(eq(words.back(), "fork agent dev as dev2, with what it knows of git \"a key\": tick 1m")) << words.back();
+    static_cast<void>(asks("agent-fork", {{"name", "dev"}, {"as", "dev2"}, {"all", true}}));
+    expect(eq(words.back(), "fork agent dev as dev2, with all it knows")) << words.back();
+    const auto lesson = asks("remember", {{"shared", true}, {"how", "Do it so."}, {"why", "it broke"}, {"about", {"run.stop", "a word"}}});
+    expect(lesson.starts_with("memory.remember memory/") && eq(words.back(), "add to what all share: \"Do it so.\", since \"it broke\", about run.stop \"a word\"")) << lesson << words.back();
+    expect(ne(asks("remember", {{"shared", true}, {"how", "Do it otherwise."}}), lesson));
+    static_cast<void>(asks("useful", {{"shared", true}, {"id", 4}, {"helped", false}}));
+    expect(eq(words.back(), "say of lesson 4 of what all share that it did not help")) << words.back();
+    static_cast<void>(asks("forget", {{"agent", "dev"}, {"id", 7}}));
+    expect(eq(words.back(), "forget lesson 7 of what agent dev knows")) << words.back();
     // Nor is one asked about that would not be said.
     t.system.there = {run_of(3, "dev")};
     const auto before = places.size();

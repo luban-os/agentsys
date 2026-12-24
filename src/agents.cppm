@@ -95,6 +95,17 @@ std::string words_of(const Json& with) {
     return out;
 }
 
+// What is asked about a lesson, all of it.
+std::string words_of_lesson(std::string_view asked, const Json& with, std::string_view whose) {
+    if (asked == "recall" || asked == "cases") return std::format("look into {}", whose);
+    if (asked == "forget") return std::format("forget lesson {} of {}", with.value("id", 0u), whose);
+    if (asked == "useful") return std::format("say of lesson {} of {} that it {}", with.value("id", 0u), whose, with.value("helped", true) ? "helped" : "did not help");
+    auto out = std::format("add to {}: {}", whose, word_of(with.value("how", std::string{})));
+    if (const auto why = with.value("why", std::string{}); !why.empty()) out += std::format(", since {}", word_of(why));
+    for (std::string_view head = ", about "; const auto& one : with.value("about", std::vector<std::string>{})) out += std::format("{}{}", std::exchange(head, " "), word_of(one));
+    return out;
+}
+
 // Whether somebody is that agent, or was started by it, however far above them.
 bool is_or_acts_for(const Asker& who, std::string_view name) {
     const auto is = [&](const openas::Actor& one) { return one.kind == openas::Kind::agent && one.name == name; };
@@ -149,9 +160,11 @@ Answer Agents::All::memory(std::string_view asked, Json with, const Asker& who) 
     const auto name   = who.agent();
     const bool shared = with.value("shared", false) || with.value("agent", name).empty();
     const auto of     = shared ? std::string{} : with.value("agent", name);
+    const bool own    = !shared && of == name, reads = asked == "recall" || asked == "cases";
+    const auto place  = shared ? std::string{at::memory} : std::format("{}/{}/memory", at::agents, of);
     if (!(asked == "recall" && shared))    // what all share is there for all
-        if (const auto yes = system_.judge(who, {.verb = verb_of(asked), .place = shared ? std::string{at::memory} : std::format("{}/{}/memory", at::agents, of), .own = !shared && of == name,
-                                               .named = shared ? "what all share" : std::format("agent {}", of), .what = std::format("{} {}", asked, shared ? "for all" : of)}); !yes) return std::unexpected(yes.error());
+        if (const auto yes = system_.judge(who, {.verb = verb_of(asked), .place = own || reads ? place : exactly(place, with), .own = own, .named = shared ? "what all share" : std::format("agent {}", of),
+                                               .what = words_of_lesson(asked, with, shared ? std::string{"what all share"} : std::format("what agent {} knows", of))}); !yes) return std::unexpected(yes.error());
     with["who"]    = of;
     with["by"]     = openas::short_form(who.who);
     with["owners"] = who.owns;
@@ -178,8 +191,9 @@ Answer Agents::All::skill(std::string_view asked, const Json& with, const Asker&
     // What is let is this one, as it is now.
     const auto content = asked == "skill-share" || asked == "skill-reflex" ? skills.content(whose, name) : std::string{};
     const auto place   = place_of_skill(asked == "skill-share" ? std::string{} : whose, name);
-    if (const auto yes = system_.judge(who, {.verb = does, .place = own ? place : exactly(place, {{"content", content}, {"with", with}}), .own = own, .named = called,
-                                             .what = std::format("{} the skill {}", after_dot(does), name)}); !yes) return std::unexpected(yes.error());
+    const auto what    = asked == "skill-reflex" ? std::format("let the skill {} run by itself {}", name, with.value("on", true) ? "when its problem comes" : "no longer") : std::format("{} the skill {}", after_dot(does), name);
+    if (const auto yes = system_.judge(who, {.verb = does, .place = own ? place : exactly(place, {{"content", content}, {"with", with}}), .own = own, .named = called, .what = what}); !yes)
+        return std::unexpected(yes.error());
     if (asked == "skill-new") return skills.make(whose, name, with);
     if (asked == "skill-check") return skills.check(whose, name, with, who.run);
     if (asked == "skill-share") return skills.share(whose, name, with.value("replace", false), content);
@@ -233,9 +247,13 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
     // One forks itself without a word of anybody's; whoever forks or gives another needs one.
     const bool own    = asked == "agent-fork" && name == who.agent();
     const bool beside = starts_beside(asked, with, who);
-    const auto more   = words_of(with);
+    const auto words  = with.value("words", std::vector<std::string>{});
+    auto       passes = with.value("all", false) ? std::string{", with all it knows"} : words.empty() ? std::string{} : std::string{", with what it knows of"};
+    if (!with.value("all", false))
+        for (const auto& one : words) passes += " " + word_of(one);
+    if (const auto more = words_of(with); !more.empty()) passes += ": " + more;
     if (const auto yes = system_.judge(who, {.verb = beside ? "run.beside" : verb_of(asked), .place = exactly(place_of(name), with), .own = own && !beside, .named = called,
-                                             .what = asked == "agent-fork" ? std::format("fork agent {} as {}{}{}", name, word_of(as), more.empty() ? "" : ": ", more) : std::format("give the self of agent {} into {}", name, word_of(to))}); !yes) return std::unexpected(yes.error());
+                                             .what = asked == "agent-fork" ? std::format("fork agent {} as {}{}", name, word_of(as), passes) : std::format("give the self of agent {} into {}", name, word_of(to))}); !yes) return std::unexpected(yes.error());
     if (asked == "agent-export") {
         if (!is_agent(home_, name)) return refused(called, std::string{kNotThere});
         return selves_.give(name, to).transform([&] { return Json{{"to", to}}; });
@@ -250,7 +268,7 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
     if (!made.contains("in") && !(*parent)->in.empty()) made["in"] = (*parent)->in;
     if (is_agent(home_, as)) return refused(std::format("agent {}", as), "is there already");
     if (!is_agents_name(as)) return refused(std::format("agent {}", as), "is no name for one: small letters, digits, `-` and `_`");
-    if (const auto fork = selves_.fork(name, as, {.all = with.value("all", false), .words = with.value("words", std::vector<std::string>{})}, by); !fork) return std::unexpected(fork.error());
+    if (const auto fork = selves_.fork(name, as, {.all = with.value("all", false), .words = words}, by); !fork) return std::unexpected(fork.error());
     if (const auto said = roster_.change(as, made); !said) return static_cast<void>(roster_.remove(as)), said;
     return roster_.one(as, {});
 }
