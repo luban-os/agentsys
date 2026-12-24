@@ -310,6 +310,26 @@ E2E Agents__OneThatIsAlwaysThereIsStartedAndTold{"Agents.OneThatIsAlwaysThereIsS
     expect(eq(t.history("admin"), (Words{"made", "began", "ended", "began", "ended"})));
 }};
 
+// The word that a lesson is worth keeping is typed at the terminal, as all it is told is.
+E2E Agents__NothingIsTypedWhereAPersonIsAtTheTerminal{"Agents.NothingIsTypedWhereAPersonIsAtTheTerminal", tag{"agents"}, clause{"AGENTS-SENSE"}, [] {
+    There t;
+    const auto terminal = std::make_shared<Typed>();
+    t.system.terminals = [&](RunId) { return terminal; };
+    t.said("agent-set", {{"name", "admin"}, {"program", {"omp"}}});
+    t.agents.look(true);
+    t.system.there = {run_of(1, "admin")};
+    t.system.news = {.last = 4, .events = {{.id = 4, .weight = Weight::now, .kind = "run failed", .place = "runs/9", .what = "run 9 failed: returned 3"}}};
+    const auto looks = [&](const std::function<bool()>& until) { return eventually([&] { t.agents.look(true); return until(); }); };
+    expect(fatal(looks([&] { return terminal->text().contains("run 9 failed"); }))) << terminal->text();
+    t.system.news = {.last = 4, .events = {}};
+    t.agents.acted("admin", "run.show runs/9", openas::Effect::read, false);
+    t.system.attending = [](RunId) { return true; };
+    for (const auto until = std::chrono::steady_clock::now() + 7s; std::chrono::steady_clock::now() < until; std::this_thread::sleep_for(100ms)) t.agents.look(true);
+    expect(!terminal->text().contains("that was new")) << terminal->text();
+    t.system.attending = [](RunId) { return false; };
+    expect(looks([&] { return terminal->text().contains("[luban] that was new"); })) << terminal->text();
+}};
+
 E2E Agents__WhatAHistorySaysStopsNothing{"Agents.WhatAHistorySaysStopsNothing", tag{"agents"}, clause{"AGENTS-CARRY"}, [] {
     There t;
     t.said("agent-new", {{"name", "dev"}});

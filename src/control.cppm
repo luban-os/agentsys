@@ -262,9 +262,11 @@ void Control::converse(const Identity& agent, Kept& k, bool news) {
     }
     if (k.terminal->wrote()) k.wrote = Clock::now();
     const bool idle = Clock::now() - k.wrote > kNothingInHand;
-    if (idle && std::exchange(k.in_hand, false) && experience_.rested(agent.name)) {
-        k.in_hand = true;
-        return tell(k, "[luban] that was new. If something was learnt, keep it in a line: luban remember <what to do> --about <the problem's print>.");
+    if (idle && k.in_hand) {
+        // Not while a person is at its terminal: that is looked at again when it has been quiet for as long once more.
+        if (system_.attended(k.run)) k.wrote = Clock::now();
+        else if (k.in_hand = false; experience_.rested(agent.name))
+            return tell(k, "[luban] that was new. If something was learnt, keep it in a line: luban remember <what to do> --about <the problem's print>.");
     }
     // The manager is asked where there may be something to tell, and not each time.
     Moment is {.nothing_in_hand = idle, .alone = true, .tick = agent.tick, .quiet = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - k.quiet), .in_vain = k.in_vain};

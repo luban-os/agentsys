@@ -105,6 +105,6 @@ test images also run on macOS and Windows. The cases bring a system of their own
 
 - An agent started past Luban is known only by the sessions its program wrote.
 - Locks and the count of failed starts are in one process's memory: two processes over one root are not kept apart.
-- A `now` event, and the reminder to keep a lesson after something new, are typed even with a person at the terminal.
+- A `now` event is typed even with a person at the terminal; everything else waits until they have left.
 - Windows records no right to execute: a skill's `run` is not marked there.
 - Without a one-step swap of two names, `put_in_place` moves the old aside; `finish_replacing` repairs a break.

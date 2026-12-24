@@ -23,8 +23,8 @@ AGENTS-BODY
 AGENTS-ROSTER
 # one that is always there is started when it is not, again when it ends and not for ever, and not when it was stopped
 AGENTS-CONTROL
-# an agent is told what happens by its weight, when it has nothing in hand and nobody is at its terminal, and looks around
-# by itself, less often while nothing changes
+# an agent is told what happens by its weight, when it has nothing in hand and nobody is at its terminal, only what cannot
+# wait at once; it looks around by itself, less often while nothing changes
 AGENTS-SENSE
 # whoever says something to an agent is named, and nobody is interrupted
 AGENTS-TELL
