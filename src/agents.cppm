@@ -19,8 +19,8 @@ public:
     static std::span<const std::string_view> asks();
     Answer answer(std::string_view asked, const Json& with, const Asker& who);
 
-    // An agent that has a name was let do something.
-    void acted(const std::string& agent, const std::string& what, openas::Effect effect);
+    // An agent that has a name was let do something, to what is its own or to another's.
+    void acted(const std::string& agent, const std::string& what, openas::Effect effect, bool own);
     // Once in a while, by one thread. `news`: something happened since the last time.
     void look(bool news);
     // Whether there is an agent that is always there: this is to go on then.
@@ -276,9 +276,9 @@ Answer Agents::answer(std::string_view asked, const Json& with, const Asker& who
     }
 }
 
-void Agents::acted(const std::string& agent, const std::string& what, openas::Effect effect) {
+void Agents::acted(const std::string& agent, const std::string& what, openas::Effect effect, bool own) {
     all_->control_.did(agent, what);
-    if (openas::asks_first(effect)) all_->notices_.did(std::format("agent:{}", agent), what);
+    if (!own && openas::asks_first(effect)) all_->notices_.did(std::format("agent:{}", agent), what);
 }
 
 void Agents::look(bool news) { all_->control_.look(news); }

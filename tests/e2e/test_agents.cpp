@@ -166,8 +166,9 @@ E2E Agents__TheOwnerSeesWhatTheyShouldKnow{"Agents.TheOwnerSeesWhatTheyShouldKno
     const auto dev = agent("dev", 3);
     t.said("notify", {{"text", "the key is sk-abc\nand more"}}, dev);
     t.said("notify", {{"text", "again"}}, dev), t.said("notify", {{"text", "again"}}, dev);
-    t.agents.acted("admin", "run.take runs/12", openas::Effect::irreversible);
-    t.agents.acted("admin", "run.pause runs/12", openas::Effect::reversible);
+    t.agents.acted("admin", "run.take runs/12", openas::Effect::irreversible, false);
+    t.agents.acted("admin", "run.pause runs/12", openas::Effect::reversible, false);
+    t.agents.acted("admin", "run.drop runs/13", openas::Effect::irreversible, true);    // what it asked for itself is its own to settle
     const auto mine = t.said("mine")["notices"];
     expect(fatal(eq(mine.size(), 3uz))) << mine.dump();
     expect(eq(mine[0]["what"], "run.take runs/12") && eq(mine[0]["kind"], "did") && eq(mine[1]["times"], 2) && eq(mine[2]["what"], "the key is <secret>"));
