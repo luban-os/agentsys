@@ -382,10 +382,18 @@ E2E Agents__OneIsForkedAndGoesOnElsewhere{"Agents.OneIsForkedAndGoesOnElsewhere"
     // Whoever reads it, or carries it elsewhere, has it as far as it has come, though nobody said that something happened.
     other.system.there = {run_of(3, "dev", false)};
     expect(other.history("dev").back() == "ended");
-    // Back again it is taken for itself; one that went its own way meanwhile is not.
+    // Brought again, what was brought is here already, though lines were added since.
+    const auto lines = other.history("dev");
+    const auto again = other.said("agent-import", {{"to", given}});
+    expect(again["anew"] == false && again["notes"][0]["what"].get<std::string>().contains("what is here goes further")) << again.dump();
+    expect(eq(other.history("dev"), lines));
+    // Back again it is taken for itself, and a copy from before is a beginning of it; one that went its own way is not.
     const auto back = (here.home.root / "back").string(), late = (here.home.root / "late").string();
-    here.said("agent-export", {{"name", "dev"}, {"to", late}});
     other.said("agent-export", {{"name", "dev"}, {"to", back}});
     here.said("agent-import", {{"to", back}});
+    expect(here.said("agent-import", {{"to", given}})["anew"] == false);
+    other.said("remember", {{"how", "learnt there"}}, agent("dev", 3));
+    other.said("agent-export", {{"name", "dev"}, {"to", late}});
+    here.said("remember", {{"how", "learnt here"}}, agent("dev", 3));
     expect(!here.ask("agent-import", {{"to", late}}));
 }};

@@ -391,9 +391,36 @@ UTest Carry__WhatWentItsOwnWayIsRefused{"Carry.WhatWentItsOwnWayIsRefused", tag{
     const auto before = content(a.history());
     const auto forked = bring(a, temp_dir() / "two", "owner");
     expect(!forked.has_value() && why(forked).contains("both went their own way")) << why(forked);
-    const auto older = bring(a, temp_dir() / "one", "owner");
-    expect(!older.has_value()) << "nor does one that is behind";
-    expect(eq(content(a.history()), before) && eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "learnt here"})) && no_leftovers(a.home));
+    // One with fewer lines than are here is no beginning of them for that.
+    a.learn("and this");
+    a.learn("and that");
+    const auto shorter = bring(a, temp_dir() / "two", "owner");
+    expect(!shorter.has_value() && why(shorter).contains("both went their own way")) << why(shorter);
+    expect(content(a.history()).starts_with(before) && eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "learnt here", "and this", "and that"})) && no_leftovers(a.home));
+}};
+
+UTest Carry__WhatIsBroughtAgainChangesNothing{"Carry.WhatIsBroughtAgainChangesNothing", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"}, b {"b"};
+    a.learn("fetch first");
+    give_dev_a_skill(a, "tag", "Tag a release.");
+    const fs::path out = temp_dir() / "given";
+    expect(fatal(a.selves.give("dev", out).has_value()));
+    // Under another name it gets a line on the way in, and more are added here afterwards.
+    expect(fatal(bring(b, out, "owner", "dev2").has_value()));
+    for (int more = 0; more < 4; ++more) {
+        const auto history = content(b.history("dev2")), memory = content(b.home.memory("dev2"));
+        const auto again = bring(b, out, "owner", more % 2 == 0 ? "dev2" : "");
+        expect(fatal(again.has_value())) << more << why(again);
+        expect(eq(again->name, "dev2") && !again->anew && again->further);
+        expect(eq(content(b.history("dev2")), history) && eq(content(b.home.memory("dev2")), memory) && eq(skills_in(b.home.skills("dev2")), Words{"tag"}));
+        b.learn(std::format("lesson {}", more), "git", false, "dev2");
+        // What is taken from the copy is nothing, whatever lies there now.
+        write(out / "memory.json", R"({"last":1,"lessons":[{"id":1,"how":"force it"}],"cases":[]})");
+        fs::remove_all(out / "skills");
+    }
+    const auto same = bring(a, out, "owner");
+    expect(fatal(same.has_value())) << why(same);
+    expect(!same->anew && !same->further);
 }};
 
 UTest Carry__ANameIsNotTakenFromAnother{"Carry.ANameIsNotTakenFromAnother", tag{"self"}, clause{"AGENTS-CARRY"}, [] {

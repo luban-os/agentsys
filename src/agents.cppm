@@ -296,7 +296,11 @@ Answer Agents::All::bring(const std::string& from, const std::string& as, const 
     if (one->anew)
         if (const auto said = selves_.add(one->name, Entry::Kind::fact, "brought", {{"by", by}}); !said) return std::unexpected(said.error());
     auto out = roster_.one(one->name, {});
-    if (out) (*out)["anew"] = one->anew;
+    if (!out) return out;
+    (*out)["anew"] = one->anew;
+    if (!one->anew)
+        (*out)["notes"] = to_json(Problems{{std::format("agent {}", one->name),
+                                            std::format("is here already{}: nothing of what was brought is taken, its memory and skills neither", one->further ? ", and what is here goes further" : ""), {}}});
     return out;
 }
 

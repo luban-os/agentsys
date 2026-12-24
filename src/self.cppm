@@ -66,6 +66,7 @@ Result<Given> read_given(const std::filesystem::path& directory);
 struct Brought {
     std::string name;
     bool        anew { false };
+    bool        further { false };    // what is here went on from where what was brought ends
 };
 
 // The selves of a system's agents. A program has one: what a self is made of is changed through it, or while it is held.
@@ -611,7 +612,10 @@ Result<Brought> Selves::bring(const Given& given, std::string_view by, std::stri
         to = **here;
         const auto local = stored_in(home_.self(to));
         if (!local) return std::unexpected(local.error());
-        if (local->self.tip == self.tip) return Brought{to, false};    // the same is here
+        // It is not newer where its last line is one of the lines here: then it is a beginning of what is here, and nothing
+        // of it is taken. The lines say which one each follows, so that one line in common is all before it in common.
+        const bool further = std::ranges::contains(local->self.history, self.tip, &Entry::before);
+        if (further || local->self.tip == self.tip) return Brought{to, false, further};
         // It goes on from here if the last line here is one of its own.
         if (!std::ranges::contains(self.history, local->self.tip, &Entry::before))
             return refused(std::format("agent {}", to), "is here, and both went their own way: what is brought does not go on from its last line",

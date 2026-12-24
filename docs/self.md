@@ -65,8 +65,11 @@ filter of the system before it is written.
 ## Going on
 
 A copy of a self replaces the one a system holds only if the tip held there is the digest of a line of the copy's
-history, and not of its last: the copy went on from it. A copy with the tip that is held is the same self, and changes
-nothing. Any other copy has gone its own way, and is refused. A system holds a number under one name.
+history, and not of its last: the copy went on from it. A copy whose tip is the digest of a line that is held is a
+beginning of what is held, the last line included: the self is there already, nothing of the copy is taken, its memory
+and skills neither, and the answer says so. This holds however many lines were added since, those of the system that
+received it (`renamed`, `brought`) among them. Any other copy has gone its own way, and is refused. A system holds a
+number under one name.
 
 Another self is obtained by forking. It has a new number; its origin names the parent and the parent's tip; the
 parent's history has a `forked` entry. It takes the lessons and skills that are chosen (none unless said), never a
