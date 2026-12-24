@@ -70,6 +70,7 @@ tick = "30m"
 constexpr std::string_view kToldAgent =
     "You are `{}`, an agent on Luban OS. `luban me` says who you are, where you are, what you may do and what waits for you; "
     "`luban show <run | agent/NAME | service/NAME>` says all of one thing; `luban help` lists the commands, and each takes --json. "
+    "You find the files you were given, and no others: `luban run --beside -- <program>` asks for one that finds more. "
     "What needs the owner's word comes back at once with the number of a question: go on with something else, or wait with "
     "`luban may <number> --wait`. Lines that begin with `[luban]` come from the system. Keep what you learn with "
     "`luban remember`, and look with `luban recall` before you do something for the second time.";
