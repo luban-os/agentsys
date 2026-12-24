@@ -150,6 +150,13 @@ namespace {
 namespace files = std::filesystem;
 namespace disk  = mcpplibs::os::fs;
 
+// Where a volume does not say of a file whether it may be started (Windows), there is nothing to mark.
+std::expected<void, std::string> to_be_started(const std::filesystem::path& program) {
+    const auto set = disk::set_executable(program, true);
+    if (!set && set.error().code != mcpplibs::os::errc::not_supported) return std::unexpected(set.error().message());
+    return {};
+}
+
 constexpr std::string_view kStandings[] = {"draft", "tried", "trusted", "reflex"};
 
 // A skill that has been tried is trusted once it has solved its problem so many times in a row.
@@ -353,7 +360,7 @@ std::expected<std::string, Problems> put_in(const files::path& index, std::strin
         if (!read) return std::unexpected(read.error());
         for (const auto* program : {"run", "check"})
             if (is_there(*work / program))
-                if (const auto set = disk::set_executable(*work / program, true); !set) return refused(program, set.error().message());
+                if (const auto set = to_be_started(*work / program); !set) return refused(program, set.error());
         // Where two names cannot be swapped in one step, the old one is moved aside first.
         files::path old;
         if (there) {
@@ -713,7 +720,7 @@ std::expected<void, Problems> write_skill(const Files& all, const std::filesyste
         const auto at = directory / name;
         if (const auto wrote = write_file(at, bytes); !wrote) return refused(at.string(), wrote.error());
         if (name == "run" || name == "check")
-            if (const auto set = disk::set_executable(at, true); !set) return refused(at.string(), set.error().message());
+            if (const auto set = to_be_started(at); !set) return refused(at.string(), set.error());
     }
     return {};
 }
