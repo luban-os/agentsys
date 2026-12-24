@@ -86,6 +86,7 @@ E2E Agents__AllAreListedToWhoeverMayKnow{"Agents.AllAreListedToWhoeverMayKnow", 
 E2E Agents__WhateverHasAConsequenceIsJudged{"Agents.WhateverHasAConsequenceIsJudged", tag{"agents"}, clause{"AGENTS-JUDGED"}, [] {
     There t;
     t.said("agent-new", {{"name", "dev"}});
+    t.said("skill-new", {{"name", "s"}, {"description", "To do it."}, {"how", "Do it."}}, agent("dev", 3));
     std::vector<std::pair<std::string, bool>> judged;
     t.system.judging = [&](const Asker& who, const Would& would) -> Result<void> {
         // What an answer is bound to stands beneath the place, as a digest.
@@ -195,6 +196,39 @@ E2E Agents__AnAnswerLetsWhatWasAskedAndNothingElse{"Agents.AnAnswerLetsWhatWasAs
     expect(write_file(t.home.skills("dev") / "clean/run", "#!/bin/sh\nfalse\n").has_value());
     static_cast<void>(t.ask("skill-share", {{"name", "clean"}}, agent("dev", 3)));
     expect(ne(places.back(), shared));
+}};
+
+E2E Agents__NobodyIsAskedForWhatWouldBeRefused{"Agents.NobodyIsAskedForWhatWouldBeRefused", tag{"agents"}, clause{"AGENTS-JUDGED"}, clause{"AGENTS-CARRY"}, [] {
+    There t;
+    t.said("agent-new", {{"name", "dev"}});
+    const auto dev = agent("dev", 3);
+    const auto make = [&](const char* name, const char* run) { t.said("skill-new", {{"name", name}, {"description", "To clean."}, {"how", "Do it."}, {"run", run}}, dev); };
+    make("clean", "#!/bin/sh\ntrue\n");
+    t.said("skill-share", {{"name", "clean"}}, dev);
+    make("keyed", "#!/bin/sh\nKEY=sk-abcdefghij\n");
+    int asked = 0;
+    t.system.judging = [&](const Asker&, const Would&) -> Result<void> {
+        ++asked;
+        return refused("question 1", "waits");
+    };
+    const auto keyed = t.ask("skill-share", {{"name", "keyed"}}, dev);
+    expect(!keyed && keyed.error().front().what.contains("holds a secret, in its run, line 2")) << (keyed ? "" : text_of(keyed.error()));
+    const auto twice = t.ask("skill-share", {{"name", "clean"}}, dev);
+    expect(!twice && twice.error().front().what.contains("is there already"));
+    const auto none = t.ask("skill-share", {{"name", "absent"}}, dev);
+    expect(!none && none.error().front().what.contains("is not there"));
+    expect(eq(asked, 0));
+    expect(!t.ask("skill-share", {{"name", "clean"}, {"replace", true}}, dev) && eq(asked, 1));
+
+    // What is left out of a self that is given is said to whoever asked for it.
+    t.system.judging = [](const Asker&, const Would&) -> Result<void> { return {}; };
+    const auto to   = (t.home.root / "given").string();
+    const auto said = t.said("agent-export", {{"name", "dev"}, {"to", to}});
+    expect(fatal(said.contains("notes") && eq(said["notes"].size(), 1uz))) << said.dump();
+    expect(eq(said["to"], to) && eq(said["notes"][0]["where"], "skill keyed") && said["notes"][0]["what"].get<std::string>().contains("run, line 2")) << said.dump();
+    expect(fs::exists(fs::path{to} / "skills/clean/run") && !fs::exists(fs::path{to} / "skills/keyed"));
+    t.said("skill-remove", {{"name", "keyed"}}, dev);
+    expect(!t.said("agent-export", {{"name", "dev"}, {"to", (t.home.root / "again").string()}}).contains("notes"));
 }};
 
 E2E Agents__WhatAnAgentKnowsIsItsOwn{"Agents.WhatAnAgentKnowsIsItsOwn", tag{"agents"}, clause{"AGENTS-MEMORY"}, clause{"AGENTS-JUDGED"}, [] {

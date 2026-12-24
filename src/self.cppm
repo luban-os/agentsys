@@ -87,8 +87,8 @@ public:
     // Another self, forked from where the parent's is now. Private lessons never go. What the new one is for, and what it
     // may do, is not said here.
     Result<Self> fork(std::string_view parent, std::string_view name, const Passing& passing, std::string_view by);
-    // The whole self, into an empty or missing directory.
-    Result<void> give(std::string_view name, const std::filesystem::path& directory);
+    // The whole self, into an empty or missing directory; and of each skill that is left out of it, why.
+    Result<Problems> give(std::string_view name, const std::filesystem::path& directory);
     // A self that was given. One that is not here is put under its name, or `name`, which has to be said for the one that
     // looks after the system; one that is here is replaced only by what goes on from here. Nothing of it acts by itself:
     // where its program runs, and that it is always there, is not brought.
@@ -336,7 +336,8 @@ Result<void> pass_skills(const Home& home, std::string_view parent, std::string_
     return {};
 }
 
-// A file that is here, and was given without what looked like its secrets, is the one that is here.
+// A file that is here, and was given without what looked like its secrets (as skills once were), is the one that is
+// here. A skill that is here and could not have been given stays: that it did not come says nothing of it.
 Result<void> bring_skills(System& system, const Given& given, const fs::path& into, const fs::path& lies) {
     for (auto [name, files] : given.skills) {
         if (const auto here = files_of_skill(lies / name))
@@ -344,6 +345,11 @@ Result<void> bring_skills(System& system, const Given& given, const fs::path& in
                 if (const auto it = here->find(file); it != here->end() && it->second != text && system.without_secrets(it->second) == text) text = it->second;
         if (auto done = write_skill(files, into / name); !done) return done;
         if (auto done = write_recipe(into, name, lies); !done) return done;
+    }
+    for (const auto& name : skills_in(lies)) {
+        if (given.skills.contains(name)) continue;
+        if (const auto here = files_of_skill(lies / name); here && secret_in(*here, system))
+            if (auto done = copy_skill(lies, into, name, lies); !done) return done;
     }
     return {};
 }
@@ -376,28 +382,31 @@ Result<std::optional<std::string>> name_here(const Home& home, std::string_view 
 
 // ── given ────────────────────────────────────────────────────────────
 
-// Texts without secrets; the head and the history as they are, for the chain rests on their bytes. The head comes last,
-// so that what was not given whole is no self.
-Result<void> write_given(const Home& home, System& system, std::string_view name, const Stored& stored, const fs::path& to) {
+// Texts without secrets, and skills as they are or not at all; the head and the history as they are, for the chain
+// rests on their bytes. The head comes last, so that what was not given whole is no self.
+Result<Problems> write_given(const Home& home, System& system, std::string_view name, const Stored& stored, const fs::path& to) {
+    Problems left;
     const auto memory = read_file(home.memory(name));
     if (!memory) return refused(home.memory(name).string(), memory.error());
     if (*memory) {
         const auto book = read_json(**memory);
         if (!book.is_object()) return refused(home.memory(name).string(), "does not read", "put it right, or move it away");
-        if (auto done = put(to / "memory.json", cleaned(system, book).dump(-1, ' ', false, Json::error_handler_t::replace)); !done) return done;
+        if (auto done = put(to / "memory.json", cleaned(system, book).dump(-1, ' ', false, Json::error_handler_t::replace)); !done) return std::unexpected(done.error());
     }
     for (const auto& one : skills_in(home.skills(name))) {
         auto files = files_of_skill(home.skills(name) / one);
         if (!files) return std::unexpected(files.error());
-        for (auto& [_, text] : *files) text = system.without_secrets(text);
-        if (auto done = write_skill(*files, to / "skills" / one); !done) return done;
+        if (const auto where = secret_in(*files, system))
+            left.push_back({std::format("skill {}", one), std::format("is left out: what looks like a secret is in its {}", *where), "let it read the secret where it is kept"});
+        else if (auto done = write_skill(*files, to / "skills" / one); !done)
+            return std::unexpected(done.error());
     }
     const auto definition = read_file(home.definition(name));
     if (!definition) return refused(home.definition(name).string(), definition.error());
     if (*definition)
-        if (auto done = put(to / "agent.toml", system.without_secrets(**definition)); !done) return done;
-    if (auto done = put(to / kHistory, whole_lines(stored.history)); !done) return done;
-    return put(to / kHead, stored.head);
+        if (auto done = put(to / "agent.toml", system.without_secrets(**definition)); !done) return std::unexpected(done.error());
+    if (auto done = put(to / kHistory, whole_lines(stored.history)); !done) return std::unexpected(done.error());
+    return put(to / kHead, stored.head).transform([&] { return std::move(left); });
 }
 
 // What was given, as the directory of an agent is, to lie at `name`'s.
@@ -566,7 +575,7 @@ Result<Self> Selves::fork(std::string_view parent, std::string_view name, const 
     return of(name);
 }
 
-Result<void> Selves::give(std::string_view name, const std::filesystem::path& directory) {
+Result<Problems> Selves::give(std::string_view name, const std::filesystem::path& directory) {
     const auto held = hold();
     if (!is_agents_name(name) || !is_agent(home_, name)) return refused(std::format("agent {}", name), std::string{kNotThere});
     const auto stored = stored_of(home_, system_, name, "system");
@@ -577,16 +586,17 @@ Result<void> Selves::give(std::string_view name, const std::filesystem::path& di
         return refused(directory.string(), "is not an empty directory", "one that is empty, or not there yet");
     fs::create_directories(directory, wrong);
     if (wrong) return refused(directory.string(), wrong.message());
-    if (auto done = write_given(home_, system_, name, *stored, directory); !done) {
+    auto left = write_given(home_, system_, name, *stored, directory);
+    if (!left) {
         // It was empty: all that is in it now is what was written here.
         std::vector<fs::path> written_so_far;
         for (const auto& one : fs::directory_iterator{directory, wrong}) written_so_far.push_back(one.path());
         for (const auto& one : written_so_far) fs::remove_all(one, wrong);
         if (!there) fs::remove(directory, wrong);
-        return done;
+        return left;
     }
     system_.note({{"what", "self given"}, {"agent", name}, {"number", stored->self.number}, {"to", plain(directory)}});
-    return {};
+    return left;
 }
 
 Result<Brought> Selves::bring(const Given& given, std::string_view by, std::string_view name) {

@@ -15,6 +15,7 @@ import openas;
 export import luban.agentsys.base;
 export import luban.agentsys.home;
 export import luban.agentsys.memory;
+export import luban.agentsys.system;
 
 export namespace luban::agentsys {
 
@@ -102,6 +103,9 @@ using Files = std::map<std::string, std::string, std::less<>>;
 std::expected<Files, Problems> files_of_skill(const std::filesystem::path& directory);
 // The SHA-256 of the names and bytes of all files beneath a directory: of a skill, and of the `skill/` a payload has of it.
 std::expected<std::string, Problems> content_of(const std::filesystem::path& directory);
+// Where something in a skill looks like a secret to whoever hides them, as `<file>, line <n>`; nothing: it can be
+// given. A skill is a program, which to take a secret out of would break: it is given as it is or not at all.
+std::optional<std::string> secret_in(const Files& files, System& system);
 
 std::vector<std::string> skills_in(const std::filesystem::path& index);
 // A skill as it stands now, by the tracks given.
@@ -630,6 +634,16 @@ std::expected<Files, Problems> files_of_skill(const std::filesystem::path& direc
 
 std::expected<std::string, Problems> content_of(const std::filesystem::path& directory) {
     return bytes_of(directory).transform(digest_of_files);
+}
+
+std::optional<std::string> secret_in(const Files& files, System& system) {
+    for (const auto& [file, text] : files) {
+        const auto told = system.without_secrets(text);
+        if (told == text) continue;
+        const auto first = std::ranges::mismatch(text, told).in1;
+        return std::format("{}, line {}", file, 1 + std::ranges::count(text.begin(), first, '\n'));
+    }
+    return std::nullopt;
 }
 
 // ── where they are ───────────────────────────────────────────────────

@@ -305,7 +305,8 @@ UTest Carry__ASelfIsGivenWholeWithNothingSecretAdded{"Carry.ASelfIsGivenWholeWit
     m.system.hiding = [](std::string_view text) { return std::string{text}; };    // kept before it was known to be one
     m.learn("the key is sk-0123456789");
     m.learn("only mine", "x", true);
-    give_dev_a_skill(m, "tag", "Tag a release.", "#!/bin/sh\nKEY=sk-abcdefghij\n");
+    give_dev_a_skill(m, "tag", "Tag a release.", "#!/bin/sh\n\nKEY=sk-abcdefghij\n");
+    give_dev_a_skill(m, "paint", "Paint a wall.", "#!/bin/sh\nPASSWORD=$1\n");
     m.system.hiding = without_keys;
     write(m.home.definition("dev"), "purpose = \"release with sk-klmnopqrst\"\n");
 
@@ -314,7 +315,11 @@ UTest Carry__ASelfIsGivenWholeWithNothingSecretAdded{"Carry.ASelfIsGivenWholeWit
     expect(fatal(done.has_value())) << why(done);
     expect(eq(content(out / "self.json"), content(m.home.self("dev") / "self.json")) && eq(content(out / "history"), content(m.history())));
     expect(eq(lessons_of(out / "memory.json"), (Words{"the key is <secret>", "only mine"}))) << "a self goes whole, what is private as well";
-    expect(eq(content(out / "skills/tag/run"), "#!/bin/sh\nKEY=<secret>\n") && content(out / "skills/tag/SKILL.md").contains("Tag a release."));
+    // A skill is given whole or not at all: a program with a mark in it would not be that program.
+    expect(eq(content(out / "skills/paint/run"), "#!/bin/sh\nPASSWORD=$1\n") && content(out / "skills/paint/SKILL.md").contains("Paint a wall."));
+    expect(!fs::exists(out / "skills/tag"));
+    expect(fatal(eq(done->size(), 1uz)));
+    expect(eq(done->front().where, "skill tag") && done->front().what.contains("in its run, line 3")) << why(done) << done->front().what;
     expect(eq(content(out / "agent.toml"), "purpose = \"release with <secret>\"\n"));
     expect(!fs::exists(out / "home") && !fs::exists(out / "work"));
     expect(fatal(!m.system.noted.empty()));
@@ -487,15 +492,38 @@ UTest Carry__NothingIsFollowedThroughALink{"Carry.NothingIsFollowedThroughALink"
 
 UTest Carry__WhatWasGivenWithoutItsSecretsHasThemHere{"Carry.WhatWasGivenWithoutItsSecretsHasThemHere", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
     Machine a {"a"}, b {"b"};
-    give_dev_a_skill(a, "tag", "Tag a release.", "#!/bin/sh\nKEY=sk-abcdefghij\n");
+    const std::string run = "#!/bin/sh\nKEY=sk-abcdefghij\n";
+    a.system.hiding = [](std::string_view text) { return std::string{text}; };
+    give_dev_a_skill(a, "tag", "Tag a release.", run);
     expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    a.system.hiding = without_keys;
+    // As a skill was once given: with a mark where its secret was.
+    write(temp_dir() / "one/skills/tag/run", without_keys(run));
     expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
     expect(eq(content(b.home.skills("dev") / "tag/run"), "#!/bin/sh\nKEY=<secret>\n"));
     b.learn("never force");
     expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
     expect(fatal(bring(a, temp_dir() / "two", "owner").has_value()));
-    expect(eq(content(a.home.skills("dev") / "tag/run"), "#!/bin/sh\nKEY=sk-abcdefghij\n")) << "it was here, and was not changed";
+    expect(eq(content(a.home.skills("dev") / "tag/run"), run)) << "it was here, and was not changed";
     expect(eq(lessons_of(a.home.memory("dev")), Words{"never force"}));
+}};
+
+UTest Carry__ASkillThatCouldNotBeGivenStays{"Carry.ASkillThatCouldNotBeGivenStays", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"}, b {"b"};
+    const std::string run = "#!/bin/sh\nKEY=sk-abcdefghij\n";
+    give_dev_a_skill(a, "tag", "Tag a release.", run);
+    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
+    expect(skills_in(b.home.skills("dev")).empty());
+    give_dev_a_skill(b, "paint", "Paint a wall.");
+    b.learn("never force");
+    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
+    const auto back = bring(a, temp_dir() / "two", "owner");
+    expect(fatal(back.has_value())) << why(back);
+    expect(eq(skills_in(a.home.skills("dev")), (Words{"paint", "tag"})));
+    expect(eq(content(a.home.skills("dev") / "tag/run"), run));
+    expect(content(recipe_in(a.home.skills("dev"), "tag")).contains(in_the_recipe(a.home.skills("dev") / "tag")));
+    expect(eq(lessons_of(a.home.memory("dev")), Words{"never force"}) && no_leftovers(a.home));
 }};
 
 UTest Carry__OneThatWasEndedIsBroughtByBringingItAgain{"Carry.OneThatWasEndedIsBroughtByBringingItAgain", tag{"self"}, clause{"AGENTS-CARRY"}, [] {

@@ -188,6 +188,9 @@ Answer Agents::All::skill(std::string_view asked, const Json& with, const Asker&
     const auto does  = verb_of(asked);
     // To give it to all, and to let it run by itself, is not one's own to say of one's own either.
     const bool own   = asked == "skill-run" || (asked != "skill-share" && asked != "skill-reflex" && !whose.empty() && whose == who.agent());
+    // Nobody is asked for what would be refused whatever they answer.
+    if (asked == "skill-share")
+        if (const auto can = skills.shareable(whose, name, with.value("replace", false)); !can) return std::unexpected(can.error());
     // What is let is this one, as it is now.
     const auto content = asked == "skill-share" || asked == "skill-reflex" ? skills.content(whose, name) : std::string{};
     const auto place   = place_of_skill(asked == "skill-share" ? std::string{} : whose, name);
@@ -256,7 +259,11 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
                                              .what = asked == "agent-fork" ? std::format("fork agent {} as {}{}", name, word_of(as), passes) : std::format("give the self of agent {} into {}", name, word_of(to))}); !yes) return std::unexpected(yes.error());
     if (asked == "agent-export") {
         if (!is_agent(home_, name)) return refused(called, std::string{kNotThere});
-        return selves_.give(name, to).transform([&] { return Json{{"to", to}}; });
+        return selves_.give(name, to).transform([&](const Problems& left) {
+            Json out {{"to", to}};
+            if (!left.empty()) out["notes"] = to_json(left);
+            return out;
+        });
     }
     // Its definition is its parent's unless something else is said.
     const auto parent = identity_of(home_, name);

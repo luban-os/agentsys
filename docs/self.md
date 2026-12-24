@@ -81,14 +81,18 @@ private lesson, and no right.
 | `skills/<name>/` | the files of each skill |
 | `agent.toml` | the definition of the agent, if any |
 
-The last three pass the secret filter when they are written. A self is given whole, private lessons included.
+`memory.json` and `agent.toml` are texts: they pass the secret filter when they are written. A skill is a program,
+which a mark in place of a secret would break: it is given as it is or not at all. One in which anything looks like a
+secret is left out, and whoever asked is told the skill, the file and the line. All else of a self is given, private
+lessons included.
 `self.json` is written last: a directory without it is no self.
 
 A receiver reads all of it and checks the whole history before it changes anything, and follows no link in it. What
 somebody is asked about is what was read, by its digest. A number it does not hold is put under the name of the self, or
 another; a name that another self holds is refused. A number it holds is replaced by the rule of going on, part by part
 and the self last: one that is ended between two parts holds the self it had, and brings the rest when it is brought
-again. A file of a skill that is there, and that the filter turned into the one that is brought, stays.
+again. A skill that is there, that what is brought does not have, and that could not have been given, stays. So does a
+file of a skill that is there, and that the filter turned into the one that is brought, as skills were once given.
 
 A definition that is already there stays, and so do the files of the body. Of one that is brought the receiver takes
 what the agent is for, its program, and how often it looks around. Where it runs, what it is given there, and that it is

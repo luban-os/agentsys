@@ -22,6 +22,8 @@ public:
     Answer make(const std::string& whose, const std::string& name, const Json& with);
     // Whether its check returns 0, tried apart so that it leaves nothing, and gets nothing that run `as` has not.
     Answer check(const std::string& whose, const std::string& name, const Json& with, As as);
+    // Whether one can be given to all, as far as that is known before anybody is asked about it.
+    Result<Kept> shareable(const std::string& whose, const std::string& name, bool replace);
     // `content`: what it was when somebody was asked about it, and is still.
     Answer share(const std::string& whose, const std::string& name, bool replace, const std::string& content = {});
     Answer remove(const std::string& whose, const std::string& name);
@@ -187,18 +189,25 @@ Answer Practice::check(const std::string& whose, const std::string& name, const 
     return out;
 }
 
-Answer Practice::share(const std::string& whose, const std::string& name, bool replace, const std::string& content) {
+// It goes to all as it is: one with a key in any of its files does not.
+Result<Kept> Practice::shareable(const std::string& whose, const std::string& name, bool replace) {
     const auto held = selves_.hold();
     if (whose.empty()) return refused(std::format("skill {}", name), "is the system's already");
-    const auto kept = one(whose, name);
-    if (!kept) return std::unexpected(kept.error());
-    // It goes to all as it is: one with a key in any of its files does not. And it is the one that was asked about.
+    auto kept = one(whose, name);
+    if (!kept) return kept;
+    if (!replace && std::ranges::contains(skills_in(selves_.home().skills({})), name)) return refused(std::format("skill {}", name), "is there already");
     const auto files = files_of_skill(kept->at);
     if (!files) return std::unexpected(files.error());
+    if (const auto where = secret_in(*files, selves_.system())) return refused(std::format("skill {}", name), std::format("holds a secret, in its {}", *where), "let it read the secret where it is kept");
+    return kept;
+}
+
+Answer Practice::share(const std::string& whose, const std::string& name, bool replace, const std::string& content) {
+    const auto held = selves_.hold();
+    const auto kept = shareable(whose, name, replace);
+    if (!kept) return std::unexpected(kept.error());
+    // It is the one that was asked about.
     if (!content.empty() && content_of(kept->at).value_or("") != content) return refused(std::format("skill {}", name), "is another by now than the one that was asked about", std::format("luban skill share {}", name));
-    for (const auto& [file, text] : *files)
-        if (selves_.system().without_secrets(text) != text)
-            return refused(std::format("skill {}", name), std::format("holds a secret, in its {}", file), "let it read the secret where it is kept");
     const auto shared = share_skill(selves_.home().skills(whose), name, selves_.home().skills({}), replace);
     if (!shared) return std::unexpected(shared.error());
     changes({}, name, [&](Track t) { return *shared == kept->track.content ? handed_on(kept->track) : t; });
