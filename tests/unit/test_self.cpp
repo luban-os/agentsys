@@ -562,7 +562,7 @@ UTest Carry__NothingIsFollowedThroughALink{"Carry.NothingIsFollowedThroughALink"
     std::error_code wrong;
     fs::create_symlink(temp_dir() / "a-key", temp_dir() / "link", wrong);
     if (wrong) skip("this system makes no link here: " + wrong.message());
-    for (const auto* name : {"history", "memory.json", "agent.toml", "skills", "skills/tag/run", "skills/tag"}) {
+    for (const auto* name : {"history", "memory.json", "agent.toml", "left-out.json", "skills", "skills/tag/run", "skills/tag"}) {
         const fs::path out = temp_dir() / "given";
         fs::remove_all(out);
         expect(fatal(a.selves.give("dev", out).has_value()));
@@ -571,24 +571,6 @@ UTest Carry__NothingIsFollowedThroughALink{"Carry.NothingIsFollowedThroughALink"
         const auto given = read_given(out);
         expect(!given.has_value() && why(given).contains("link")) << name << why(given);
     }
-}};
-
-UTest Carry__WhatWasGivenWithoutItsSecretsHasThemHere{"Carry.WhatWasGivenWithoutItsSecretsHasThemHere", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
-    Machine a {"a"}, b {"b"};
-    const std::string run = "#!/bin/sh\nKEY=sk-abcdefghij\n";
-    a.system.hiding = [](std::string_view text) { return std::string{text}; };
-    give_dev_a_skill(a, "tag", "Tag a release.", run);
-    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
-    a.system.hiding = without_keys;
-    // As a skill was once given: with a mark where its secret was.
-    write(temp_dir() / "one/skills/tag/run", without_keys(run));
-    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
-    expect(eq(content(b.home.skills("dev") / "tag/run"), "#!/bin/sh\nKEY=<secret>\n"));
-    b.learn("never force");
-    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
-    expect(fatal(bring(a, temp_dir() / "two", "owner").has_value()));
-    expect(eq(content(a.home.skills("dev") / "tag/run"), run)) << "it was here, and was not changed";
-    expect(eq(lessons_of(a.home.memory("dev")), Words{"never force"}));
 }};
 
 UTest Carry__ASkillThatCouldNotBeGivenStays{"Carry.ASkillThatCouldNotBeGivenStays", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
@@ -600,13 +582,53 @@ UTest Carry__ASkillThatCouldNotBeGivenStays{"Carry.ASkillThatCouldNotBeGivenStay
     expect(skills_in(b.home.skills("dev")).empty());
     give_dev_a_skill(b, "paint", "Paint a wall.");
     b.learn("never force");
-    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
+    const auto left = b.selves.give("dev", temp_dir() / "two");
+    expect(fatal(left.has_value())) << why(left);
+    expect(text_of(*left).contains("skill tag") && text_of(*left).contains("without it")) << text_of(*left);
+    // It was put right here meanwhile: what comes back never had it, and says so.
+    write(a.home.skills("dev") / "tag/run", "#!/bin/sh\nKEY=$(cat key)\n");
     const auto back = bring(a, temp_dir() / "two", "owner");
     expect(fatal(back.has_value())) << why(back);
     expect(eq(skills_in(a.home.skills("dev")), (Words{"paint", "tag"})));
-    expect(eq(content(a.home.skills("dev") / "tag/run"), run));
+    expect(eq(content(a.home.skills("dev") / "tag/run"), "#!/bin/sh\nKEY=$(cat key)\n") && a.selves.give("dev", temp_dir() / "three")->empty());
     expect(content(recipe_in(a.home.skills("dev"), "tag")).contains(in_the_recipe(a.home.skills("dev") / "tag")));
     expect(eq(lessons_of(a.home.memory("dev")), Words{"never force"}) && no_leftovers(a.home));
+}};
+
+// It holds a secret there and none here: what was brought says that it was left out, and it is no less here for that.
+UTest Carry__ASkillThatWasLeftOutElsewhereIsNotTakenAway{"Carry.ASkillThatWasLeftOutElsewhereIsNotTakenAway", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"}, b {"b"}, c {"c"};
+    give_dev_a_skill(a, "tag", "Tag a release.");
+    give_dev_a_skill(a, "paint", "Paint a wall.");
+    const auto run = content(a.home.skills("dev") / "tag/run");
+    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
+    expect(eq(skills_in(b.home.skills("dev")), (Words{"paint", "tag"})));
+    write(b.home.skills("dev") / "tag/run", "#!/bin/sh\nKEY=sk-abcdefghij\n");
+    expect(remove_skill(b.home.skills("dev"), "paint").has_value());
+    b.learn("never force");
+    const auto left = b.selves.give("dev", temp_dir() / "two");
+    expect(fatal(left.has_value() && left->size() == 1uz)) << why(left);
+    const auto given = read_given(temp_dir() / "two");
+    expect(fatal(given.has_value())) << why(given);
+    expect(eq(given->left_out, Words{"tag"}));
+    const auto back = a.selves.bring(*given, "owner");
+    expect(fatal(back.has_value())) << why(back);
+    expect(eq(skills_in(a.home.skills("dev")), Words{"tag"})) << "the one that was removed there is removed here";
+    expect(eq(content(a.home.skills("dev") / "tag/run"), run) && content(recipe_in(a.home.skills("dev"), "tag")).contains(in_the_recipe(a.home.skills("dev") / "tag")));
+    expect(eq(back->left_out.size(), 1uz) && text_of(back->left_out).contains("skill tag") && text_of(back->left_out).contains("stays"));
+    // Where there is none, that is said as well: nobody looks for it in vain.
+    const auto anew = c.selves.bring(*given, "owner");
+    expect(fatal(anew.has_value())) << why(anew);
+    expect(skills_in(c.home.skills("dev")).empty() && text_of(anew->left_out).contains("is not here")) << text_of(anew->left_out);
+    // It is part of what somebody is asked about, and it is names and nothing else.
+    const auto file = temp_dir() / "two/left-out.json";
+    write(file, R"({"skills": []})");
+    expect(ne(read_given(temp_dir() / "two").transform(&Given::digest).value_or("does not read"), given->digest()));
+    for (const auto* bad : {R"({"skills": ["../x"]})", R"({"skills": [1]})", R"({"skills": "tag"})", R"([])", "tag"}) {
+        write(file, bad);
+        expect(!read_given(temp_dir() / "two").has_value()) << bad;
+    }
 }};
 
 UTest Carry__OneThatWasEndedIsBroughtByBringingItAgain{"Carry.OneThatWasEndedIsBroughtByBringingItAgain", tag{"self"}, clause{"AGENTS-CARRY"}, [] {

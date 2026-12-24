@@ -298,6 +298,7 @@ Answer Agents::All::bring(const std::string& from, const std::string& as, const 
     auto out = roster_.one(one->name, {});
     if (!out) return out;
     (*out)["anew"] = one->anew;
+    if (!one->left_out.empty()) (*out)["notes"] = to_json(one->left_out);
     if (!one->anew)
         (*out)["notes"] = to_json(Problems{{std::format("agent {}", one->name),
                                             std::format("is here already{}: nothing of what was brought is taken, its memory and skills neither", one->further ? ", and what is here goes further" : ""), {}}});

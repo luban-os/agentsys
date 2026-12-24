@@ -227,6 +227,11 @@ E2E Agents__NobodyIsAskedForWhatWouldBeRefused{"Agents.NobodyIsAskedForWhatWould
     expect(fatal(said.contains("notes") && eq(said["notes"].size(), 1uz))) << said.dump();
     expect(eq(said["to"], to) && eq(said["notes"][0]["where"], "skill keyed") && said["notes"][0]["what"].get<std::string>().contains("run, line 2")) << said.dump();
     expect(fs::exists(fs::path{to} / "skills/clean/run") && !fs::exists(fs::path{to} / "skills/keyed"));
+    // ... and to whoever brings it, for who looks for that skill there finds none.
+    There other {"other"};
+    const auto brought = other.said("agent-import", {{"to", to}});
+    expect(brought["anew"] == true && eq(brought["notes"].size(), 1uz) && eq(brought["notes"][0]["where"], "skill keyed")
+           && brought["notes"][0]["what"].get<std::string>().contains("is not here")) << brought.dump();
     t.said("skill-remove", {{"name", "keyed"}}, dev);
     expect(!t.said("agent-export", {{"name", "dev"}, {"to", (t.home.root / "again").string()}}).contains("notes"));
 }};

@@ -55,6 +55,7 @@ struct Given {
     std::optional<std::string> memory, definition;
     std::vector<std::string>   program;                // the one its definition names
     std::map<std::string, std::map<std::string, std::string, std::less<>>> skills;    // their files, by the skills' names
+    std::vector<std::string>   left_out;               // the skills it had besides, which could not be given
 
     std::string digest() const;    // the SHA-256 of all of it
 };
@@ -67,6 +68,7 @@ struct Brought {
     std::string name;
     bool        anew { false };
     bool        further { false };    // what is here went on from where what was brought ends
+    Problems    left_out {};          // of each skill that could not be given, what that means here
 };
 
 // How what is brought takes the place of what is here: name by name, one step after another. A case takes the exchange
@@ -96,7 +98,8 @@ public:
     // Another self, forked from where the parent's is now. Private lessons never go. What the new one is for, and what it
     // may do, is not said here.
     Result<Self> fork(std::string_view parent, std::string_view name, const Passing& passing, std::string_view by);
-    // The whole self, into an empty or missing directory; and of each skill that is left out of it, why.
+    // The whole self, into an empty or missing directory; and of each skill that is left out of it, why. The directory
+    // says which those are.
     Result<Problems> give(std::string_view name, const std::filesystem::path& directory);
     // A self that was given. One that is not here is put under its name, or `name`, which has to be said for the one that
     // looks after the system; one that is here is replaced only by what goes on from here. Nothing of it acts by itself:
@@ -134,6 +137,7 @@ namespace fs   = std::filesystem;
 namespace disk = mcpplibs::os::fs;
 
 constexpr std::string_view kHead = "self.json", kHistory = "history";
+constexpr std::string_view kLeftOut = "left-out.json";    // the skills a self has and that are not with it: `{"skills": [<name>…]}`
 constexpr std::string_view kKinds[]   = {"fact", "meaning"};
 constexpr std::string_view kOrigins[] = {"made", "forked", "brought"};
 // What in an agent's directory is its self. All else there is its definition, or its body's, and stays where it is.
@@ -383,22 +387,39 @@ Result<void> pass_skills(const Home& home, std::string_view parent, std::string_
     return {};
 }
 
-// A file that is here, and was given without what looked like its secrets (as skills once were), is the one that is
-// here. A skill that is here and could not have been given stays: that it did not come says nothing of it.
-Result<void> bring_skills(System& system, const Given& given, const fs::path& into, const fs::path& lies) {
-    for (auto [name, files] : given.skills) {
-        if (const auto here = files_of_skill(lies / name))
-            for (auto& [file, text] : files)
-                if (const auto it = here->find(file); it != here->end() && it->second != text && system.without_secrets(it->second) == text) text = it->second;
+// One that is here and was left out of what was given stays: that it did not come says nothing of it. Any other that is
+// here and did not come was removed there, and is here no more.
+Result<void> bring_skills(const Given& given, const fs::path& into, const fs::path& lies) {
+    for (const auto& [name, files] : given.skills) {
         if (auto done = write_skill(files, into / name); !done) return done;
         if (auto done = write_recipe(into, name, lies); !done) return done;
     }
-    for (const auto& name : skills_in(lies)) {
-        if (given.skills.contains(name)) continue;
-        if (const auto here = files_of_skill(lies / name); here && secret_in(*here, system))
+    for (const auto& name : skills_in(lies))
+        if (!given.skills.contains(name) && std::ranges::contains(given.left_out, name))
             if (auto done = copy_skill(lies, into, name, lies); !done) return done;
-    }
     return {};
+}
+
+// The names of the skills that a self has and that are not with it; none where nothing says so.
+Result<std::vector<std::string>> read_left_out(const fs::path& directory) {
+    const auto file = directory / kLeftOut;
+    const auto text = read_file(file);
+    if (!text) return refused(file.string(), text.error());
+    std::vector<std::string> out;
+    if (!*text) return out;
+    const auto json   = read_json(**text);
+    const auto skills = json.is_object() ? json.find("skills") : json.end();
+    if (!json.is_object() || skills == json.end() || !skills->is_array()) return refused(file.string(), "does not read");
+    for (const auto& one : *skills) {
+        if (!one.is_string() || !is_skills_name(one.get<std::string>())) return refused(file.string(), std::format("names what is no skill: {}", one.dump()));
+        out.push_back(one.get<std::string>());
+    }
+    return out;
+}
+
+Result<void> put_left_out(const fs::path& directory, const std::vector<std::string>& names) {
+    if (names.empty()) return {};
+    return put(directory / kLeftOut, Json{{"skills", names}}.dump() + "\n");
 }
 
 // Of a definition that was written elsewhere: what the agent is for, its program, and how often it looks around. Where
@@ -441,14 +462,21 @@ Result<Problems> write_given(const Home& home, System& system, std::string_view 
         if (!book.is_object()) return refused(home.memory(name).string(), "does not read", "put it right, or move it away");
         if (auto done = put(to / "memory.json", cleaned(system, book).dump(-1, ' ', false, Json::error_handler_t::replace)); !done) return std::unexpected(done.error());
     }
-    for (const auto& one : skills_in(home.skills(name))) {
+    const auto here     = skills_in(home.skills(name));
+    auto       left_out = read_left_out(home.self(name));
+    if (!left_out) return std::unexpected(left_out.error());
+    std::erase_if(*left_out, [&](const std::string& one) { return std::ranges::contains(here, one); });
+    for (const auto& one : *left_out) left.push_back({std::format("skill {}", one), "is not in it: this self was brought here without it", {}});
+    for (const auto& one : here) {
         auto files = files_of_skill(home.skills(name) / one);
         if (!files) return std::unexpected(files.error());
-        if (const auto where = secret_in(*files, system))
+        if (const auto where = secret_in(*files, system)) {
             left.push_back({std::format("skill {}", one), std::format("is left out: what looks like a secret is in its {}", *where), "let it read the secret where it is kept"});
-        else if (auto done = write_skill(*files, to / "skills" / one); !done)
+            left_out->push_back(one);
+        } else if (auto done = write_skill(*files, to / "skills" / one); !done)
             return std::unexpected(done.error());
     }
+    if (auto done = put_left_out(to, *left_out); !done) return std::unexpected(done.error());
     const auto definition = read_file(home.definition(name));
     if (!definition) return refused(home.definition(name).string(), definition.error());
     if (*definition)
@@ -458,7 +486,7 @@ Result<Problems> write_given(const Home& home, System& system, std::string_view 
 }
 
 // What was given, as the directory of an agent is, to lie at `name`'s.
-Result<void> write_brought(const Home& home, System& system, const Given& given, std::string_view history, std::string_view name, const fs::path& built) {
+Result<void> write_brought(const Home& home, const Given& given, std::string_view history, std::string_view name, const fs::path& built) {
     if (auto done = put(built / "self" / kHead, given.head); !done) return done;
     if (auto done = put(built / "self" / kHistory, history); !done) return done;
     // What is here gets something that takes its place, if an empty one: nothing is moved away that has nothing to
@@ -467,7 +495,9 @@ Result<void> write_brought(const Home& home, System& system, const Given& given,
     if (given.memory || there(home.memory(name)))
         if (auto done = put(built / "memory.json", given.memory ? *given.memory : written(Book{})); !done) return done;
     if (there(home.skills(name))) fs::create_directories(built / "skills", none);
-    if (auto done = bring_skills(system, given, built / "skills", home.skills(name)); !done) return done;
+    if (auto done = bring_skills(given, built / "skills", home.skills(name)); !done) return done;
+    const auto have = skills_in(built / "skills");
+    if (auto done = put_left_out(built / "self", given.left_out | std::views::filter([&](const auto& one) { return !std::ranges::contains(have, one); }) | std::ranges::to<std::vector>()); !done) return done;
     // A definition that is here was written here, and stays.
     if (!given.definition || fs::exists(home.definition(name), none)) return {};
     return definition_brought(name, given).and_then([&](const std::string& toml) { return put(built / "agent.toml", toml); });
@@ -529,22 +559,26 @@ std::string Given::digest() const {
         for (const auto& [file, text] : files) add(file), add(text);
         add({});
     }
+    for (const auto& name : left_out) add(name);
     return luban::sha256::hex(all);
 }
 
 Result<Given> read_given(const std::filesystem::path& directory) {
     std::error_code wrong;
-    for (const std::string_view name : {kHead, kHistory, std::string_view{"memory.json"}, std::string_view{"skills"}, std::string_view{"agent.toml"}})
+    for (const std::string_view name : {kHead, kHistory, kLeftOut, std::string_view{"memory.json"}, std::string_view{"skills"}, std::string_view{"agent.toml"}})
         if (fs::is_symlink(directory / name, wrong)) return refused((directory / name).string(), "is a link, and what is brought is brought as it lies there");
     auto stored = stored_in(directory);
     if (!stored) return std::unexpected(stored.error());
-    Given out {.from = plain(directory), .self = std::move(stored->self), .head = std::move(stored->head), .history = std::string{whole_lines(stored->history)}, .memory = {}, .definition = {}, .program = {}, .skills = {}};
+    Given out {.from = plain(directory), .self = std::move(stored->self), .head = std::move(stored->head), .history = std::string{whole_lines(stored->history)}, .memory = {}, .definition = {}, .program = {}, .skills = {}, .left_out = {}};
     for (const auto& [name, into] : {std::pair{"memory.json", &out.memory}, std::pair{"agent.toml", &out.definition}}) {
         auto text = read_file(directory / name);
         if (!text) return refused((directory / name).string(), text.error());
         *into = std::move(*text);
     }
     if (out.memory && !parse_book(*out.memory)) return refused((directory / "memory.json").string(), "does not read");
+    auto left_out = read_left_out(directory);
+    if (!left_out) return std::unexpected(left_out.error());
+    out.left_out = std::move(*left_out);
     if (out.definition) {
         const auto is = read_identity("given", *out.definition);
         if (!is) {
@@ -693,16 +727,19 @@ Result<Brought> Selves::bring(const Given& given, std::string_view by, std::stri
                              .with = cleaned(system_, {{"name", to}, {"was", self.name()}, {"by", by}})};
         history += written_entry(renamed) + "\n";
     }
+    Brought out {to, true};
+    for (const auto there = skills_in(home_.skills(to)); const auto& one : given.left_out)
+        out.left_out.push_back({std::format("skill {}", one), std::format("was left out of what was brought, where a secret was in it: {}", std::ranges::contains(there, one) ? "the one that is here stays as it is" : "it is not here"), {}});
     const auto built = aside(home_, to);
     if (!built) return std::unexpected(built.error());
-    if (auto done = write_brought(home_, system_, given, history, to, *built); !done) {
+    if (auto done = write_brought(home_, given, history, to, *built); !done) {
         std::error_code ignored;
         fs::remove_all(*built, ignored);
         return std::unexpected(done.error());
     }
     if (auto placed = put_in_place(home_, to, *built, steps_); !placed) return std::unexpected(placed.error());
     system_.note({{"what", "self brought"}, {"agent", to}, {"number", self.number}, {"by", system_.without_secrets(by)}, {"from", given.from}});
-    return Brought{to, true};
+    return out;
 }
 
 }  // namespace luban::agentsys
