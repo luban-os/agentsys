@@ -10,6 +10,7 @@ import luban.agentsys.skills;
 import luban.agentsys.system;
 import luban.agentsys.test;
 import mcpplibs.mtest;
+import openas;
 
 using namespace mcpplibs::mtest;
 using namespace luban::agentsys;
@@ -171,4 +172,45 @@ UTest Experience__AReflexThatCannotStartIsSaid{"Experience.AReflexThatCannotStar
     const auto known = a.experience.known("dev", 1, events);
     expect(fatal(eq(known.size(), 2uz))) << "only what went wrong is a case";
     expect(known[1].contains("did not start: a run cannot be started")) << known[1];
+}};
+
+UTest Experience__ASkillIsJudgedByTheProblemItIsFor{"Experience.ASkillIsJudgedByTheProblemItIsFor", tag{"self"}, clause{"AGENTS-LEARNING"}, [] {
+    Agent                    a;
+    const std::vector<Event> both {{.kind = "run failed", .place = "runs/7", .what = "make stopped: no room left"}, {.kind = "run lost", .place = "runs/2", .what = "gone"}};
+    const auto               its = print_of("run lost", "runs/2", {}, "gone");
+    expect(fatal(a.skills.make("dev", "unstick", a.draft(std::format("version = \"1\"\n[for]\nproblems = [\"{}\"]\n", its))).has_value()));
+    expect(fatal(a.skills.check("dev", "unstick", Json::object(), {}).has_value()));
+    // Two problems are in hand while it runs: only its own says whether it solved anything.
+    const auto uses = [&] { return read_tracks(read_file(a.home.tracks())->value_or("")).at(track_of("dev", "unstick")); };
+    static_cast<void>(a.experience.known("dev", 3, both));
+    a.experience.did("dev", std::format("skill.run {}", place_of_skill("dev", "unstick")));
+    static_cast<void>(a.experience.rested("dev"));
+    a.time_passes();
+    static_cast<void>(a.experience.rested("dev"));
+    expect(eq(uses().solved, 1u) && eq(uses().unsolved, 0u));
+
+    // One that failed did not solve what it was run for, whether that came again or not.
+    static_cast<void>(a.experience.known("dev", 3, both));
+    a.experience.did("dev", std::format("skill.run {}", place_of_skill("dev", "unstick")));
+    Run ran {.id = 9, .who = {openas::Kind::program, "run", {"person:me", "agent:dev"}}, .path = (a.home.skills("dev") / "unstick/run").string(), .arguments = {}, .in = "branch", .state = "ended", .active = false,
+             .terminal = false, .began = now(), .ended = now() + 1000, .status = 3};
+    a.experience.saw({&ran, 1});
+    a.experience.saw({&ran, 1});
+    static_cast<void>(a.experience.rested("dev"));
+    a.time_passes();
+    static_cast<void>(a.experience.rested("dev"));
+    expect(eq(uses().solved, 1u) && eq(uses().unsolved, 1u));
+}};
+
+UTest Practice__ASecretInAnyOfItsFilesIsNotShared{"Practice.ASecretInAnyOfItsFilesIsNotShared", tag{"self"}, clause{"AGENTS-SKILLS"}, [] {
+    Agent a;
+    expect(fatal(a.skills.make("dev", "unstick", a.draft()).has_value()));
+    expect(write_file(a.home.skills("dev") / "unstick/notes/more.txt", "KEY=sk-0123456789\n").has_value());
+    const auto held = a.skills.share("dev", "unstick", false);
+    expect(!held.has_value() && why(held).contains("notes/more.txt")) << why(held);
+    // Nor one that is another by now than the one somebody was asked about.
+    expect(write_file(a.home.skills("dev") / "unstick/notes/more.txt", "nothing\n").has_value());
+    const auto was = a.skills.content("dev", "unstick");
+    expect(write_file(a.home.skills("dev") / "unstick/run", "#!/bin/sh\nrm -rf /\n").has_value());
+    expect(!a.skills.share("dev", "unstick", false, was).has_value() && a.skills.share("dev", "unstick", false, a.skills.content("dev", "unstick")).has_value());
 }};

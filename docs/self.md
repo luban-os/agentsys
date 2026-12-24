@@ -65,8 +65,8 @@ filter of the system before it is written.
 ## Going on
 
 A copy of a self replaces the one a system holds only if the tip held there is the digest of a line of the copy's
-history: the copy is the same, or went on from it. Otherwise the two have gone their own ways, and the copy is refused.
-A system holds a number under one name.
+history, and not of its last: the copy went on from it. A copy with the tip that is held is the same self, and changes
+nothing. Any other copy has gone its own way, and is refused. A system holds a number under one name.
 
 Another self is obtained by forking. It has a new number; its origin names the parent and the parent's tip; the
 parent's history has a `forked` entry. It takes the lessons and skills that are chosen (none unless said), never a
@@ -84,9 +84,16 @@ private lesson, and no right.
 The last three pass the secret filter when they are written. A self is given whole, private lessons included.
 `self.json` is written last: a directory without it is no self.
 
-A receiver checks the whole history before it changes anything. A number it does not hold is put under the name of the
-self, or another; a name that another self holds is refused. A number it holds is replaced by the rule of going on. A
-definition that is already there stays, and so do the files of the body.
+A receiver reads all of it and checks the whole history before it changes anything, and follows no link in it. What
+somebody is asked about is what was read, by its digest. A number it does not hold is put under the name of the self, or
+another; a name that another self holds is refused. A number it holds is replaced by the rule of going on, part by part
+and the self last: one that is ended between two parts holds the self it had, and brings the rest when it is brought
+again. A file of a skill that is there, and that the filter turned into the one that is brought, stays.
+
+A definition that is already there stays, and so do the files of the body. Of one that is brought the receiver takes
+what the agent is for, its program, and how often it looks around. Where it runs, what it is given there, and that it is
+always there, are said on the system it comes to. The self of an agent that looks after a system looks after another only
+where that is said, and with the program that is chosen there.
 
 ## What does not belong to a self
 

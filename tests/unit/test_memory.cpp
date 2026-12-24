@@ -96,7 +96,8 @@ UTest Memory__WhetherItWasSolvedIsToldByWhatHappens{"Memory.WhetherItWasSolvedIs
     const auto read = parse_book(written(book));
     expect(fatal(read.has_value()));
     expect(eq(read->cases.size(), 3uz) && eq(read->lessons.size(), 1uz) && read->cases.front().again && eq(read->last, book.last));
-    expect(read_book(Json::parse("{\"lessons\": [1]}")).lessons.empty() && !parse_book("[]").has_value() && !parse_book("{").has_value());
+    // Of one that does not read in one place nothing is taken: the rest would be written over it as if it were all.
+    expect(!read_book(Json::parse("{\"lessons\": [1]}")) && !parse_book("{\"lessons\": [{\"how\": \"a\"}, {\"how\": 1}, {\"how\": \"b\"}]}") && !parse_book("[]").has_value() && !parse_book("{").has_value());
 }};
 
 UTest Books__WhatIsLearntIsKeptAndItsHistoryToldOfIt{"Books.WhatIsLearntIsKeptAndItsHistoryToldOfIt", tag{"self"}, clause{"AGENTS-MEMORY"}, [] {

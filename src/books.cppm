@@ -138,7 +138,8 @@ Answer Books::recall(const Json& with) {
 Answer Books::remember(const Json& with) {
     const auto of     = with.value("shared", false) ? std::string{} : with.value("who", std::string{});
     auto&      system = selves_.system();
-    Lesson lesson {.about = with.value("about", std::vector<std::string>{}), .how = system.without_secrets(with.value("how", std::string{})),
+    Lesson lesson {.about = with.value("about", std::vector<std::string>{}) | std::views::transform([&](const std::string& one) { return system.without_secrets(one); }) | std::ranges::to<std::vector>(),
+                   .how = system.without_secrets(with.value("how", std::string{})),
                    .why = system.without_secrets(with.value("why", std::string{})), .by = with.value("by", std::string{}), .owners = with.value("owners", false),
                    .is_private = with.value("private", false)};
     if (lesson.how.empty()) return refused("the lesson", "says nothing: `how` is empty");
@@ -155,7 +156,7 @@ Answer Books::remember(const Json& with) {
     Json       out    = told(lesson, of);
     const auto id     = lesson.id;
     into->lessons.push_back(std::move(lesson));
-    const auto bounded = read_book(to_json(*into));    // within the bounds of a book, which reading keeps
+    const auto bounded = read_book(to_json(*into)).value_or(*into);    // within the bounds of a book, which reading keeps
     if (const auto done = keep(of, bounded); !done) return std::unexpected(done.error());
     if (const auto done = told_of(of, kind_of(owners), "learnt", id); !done) return std::unexpected(done.error());
     // The oldest make room, and that they are gone is said.

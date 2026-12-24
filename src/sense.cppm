@@ -85,9 +85,7 @@ std::string told(const State& now, const std::vector<std::string>& what, std::ch
 }
 
 std::string told_by(std::string_view whom, std::string_view text) {
-    std::string out = std::format("[{}] {}", whom, text);
-    std::ranges::replace_if(out, [](char c) { return static_cast<unsigned char>(c) < 0x20; }, ' ');
-    return out;
+    return in_one_line(std::format("[{}] {}", whom, text));
 }
 
 }  // namespace luban::agentsys

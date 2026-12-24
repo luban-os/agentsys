@@ -75,6 +75,11 @@ bool no_leftovers(const Home& home) {
     return true;
 }
 
+// Read whole, and then put here, as the agents of a system do it.
+Result<Brought> bring(Machine& m, const fs::path& from, std::string_view by, std::string_view name = {}) {
+    return read_given(from).and_then([&](const Given& given) { return m.selves.bring(given, by, name); });
+}
+
 // A path as a recipe has it: whole, and in quotes.
 std::string in_the_recipe(const fs::path& path) { return Json(fs::absolute(path).generic_string()).dump(); }
 
@@ -331,9 +336,9 @@ UTest Carry__WhereItIsNotItIsPutDownAsItWas{"Carry.WhereItIsNotItIsPutDownAsItWa
     expect(fatal(a.selves.give("dev", out).has_value()));
 
     Machine    b {"b"};
-    const auto name = b.selves.bring(out, "owner");
+    const auto name = bring(b, out, "owner");
     expect(fatal(name.has_value())) << why(name);
-    expect(eq(*name, "dev"));
+    expect(eq(name->name, "dev") && name->anew);
     expect(eq(content(b.history()), content(a.history())) && eq(content(b.home.self("dev") / "self.json"), content(a.home.self("dev") / "self.json")));
     expect(eq(lessons_of(b.home.memory("dev")), Words{"fetch first"}) && eq(content(b.home.definition("dev")), "purpose = \"release\"\n"));
     expect(eq(skills_in(b.home.skills("dev")), Words{"tag"}));
@@ -348,7 +353,7 @@ UTest Carry__WhatWentOnFromHereReplaces{"Carry.WhatWentOnFromHereReplaces", tag{
     Machine b {"b"};
     a.learn("fetch first");
     expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
-    expect(fatal(b.selves.bring(temp_dir() / "one", "owner").has_value()));
+    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
     b.learn("never force");
     expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
 
@@ -356,13 +361,17 @@ UTest Carry__WhatWentOnFromHereReplaces{"Carry.WhatWentOnFromHereReplaces", tag{
     write(a.home.definition("dev"), "purpose = \"here\"\n");
     write(a.home.agent("dev") / "home/profile", "p");
     write(a.home.work("dev") / "notes", "n");
-    const auto name = a.selves.bring(temp_dir() / "two", "owner");
+    const auto name = bring(a, temp_dir() / "two", "owner");
     expect(fatal(name.has_value())) << why(name);
     expect(eq(content(a.history()), content(b.history())));
     expect(eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "never force"})));
     expect(eq(content(a.home.definition("dev")), "purpose = \"here\"\n"));
     expect(eq(content(a.home.agent("dev") / "home/profile"), "p") && eq(content(a.home.work("dev") / "notes"), "n") && no_leftovers(a.home));
-    expect(a.selves.bring(temp_dir() / "two", "owner").has_value()) << "what ends where this one does goes on from it";
+    // What ends where this one does is the same: nothing of it is brought again, whatever else lies there now.
+    write(temp_dir() / "two/memory.json", R"({"last":1,"lessons":[{"id":1,"how":"force it"}],"cases":[]})");
+    const auto same = bring(a, temp_dir() / "two", "owner");
+    expect(fatal(same.has_value())) << why(same);
+    expect(!same->anew && eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "never force"})));
 }};
 
 UTest Carry__WhatWentItsOwnWayIsRefused{"Carry.WhatWentItsOwnWayIsRefused", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
@@ -370,14 +379,14 @@ UTest Carry__WhatWentItsOwnWayIsRefused{"Carry.WhatWentItsOwnWayIsRefused", tag{
     Machine b {"b"};
     a.learn("fetch first");
     expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
-    expect(fatal(b.selves.bring(temp_dir() / "one", "owner").has_value()));
+    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
     a.learn("learnt here");
     b.learn("learnt there");
     expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
     const auto before = content(a.history());
-    const auto forked = a.selves.bring(temp_dir() / "two", "owner");
+    const auto forked = bring(a, temp_dir() / "two", "owner");
     expect(!forked.has_value() && why(forked).contains("both went their own way")) << why(forked);
-    const auto older = a.selves.bring(temp_dir() / "one", "owner");
+    const auto older = bring(a, temp_dir() / "one", "owner");
     expect(!older.has_value()) << "nor does one that is behind";
     expect(eq(content(a.history()), before) && eq(lessons_of(a.home.memory("dev")), (Words{"fetch first", "learnt here"})) && no_leftovers(a.home));
 }};
@@ -389,24 +398,24 @@ UTest Carry__ANameIsNotTakenFromAnother{"Carry.ANameIsNotTakenFromAnother", tag{
     b.learn("of b");
     expect(fatal(a.selves.give("dev", temp_dir() / "given").has_value()));
     const auto own = content(b.history());
-    expect(!b.selves.bring(temp_dir() / "given", "owner").has_value()) << "that name is another's";
+    expect(!bring(b, temp_dir() / "given", "owner").has_value()) << "that name is another's";
     b.learn("only memory", "x", false, "kept");
     fs::remove_all(b.home.self("kept"));
-    expect(!b.selves.bring(temp_dir() / "given", "owner", "kept").has_value()) << "nor is what was learnt written over";
+    expect(!bring(b, temp_dir() / "given", "owner", "kept").has_value()) << "nor is what was learnt written over";
 
-    const auto name = b.selves.bring(temp_dir() / "given", "owner", "dev2");
+    const auto name = bring(b, temp_dir() / "given", "owner", "dev2");
     expect(fatal(name.has_value())) << why(name);
-    expect(eq(*name, "dev2") && eq(content(b.history()), own));
+    expect(eq(name->name, "dev2") && eq(content(b.history()), own));
     const auto self = b.selves.of("dev2");
     expect(fatal(self.has_value())) << why(self);
     expect(eq(self->number, a.selves.of("dev")->number) && eq(self->name(), "dev2"));
     expect(eq(self->history.back().what, "renamed") && eq(self->history.back().with["was"].get<std::string>(), "dev"));
-    expect(!b.selves.bring(temp_dir() / "given", "owner", "dev3").has_value() && !fs::exists(b.home.agent("dev3"))) << "one number, one name";
+    expect(!bring(b, temp_dir() / "given", "owner", "dev3").has_value() && !fs::exists(b.home.agent("dev3"))) << "one number, one name";
     // Back where it came from, it has gone on, and keeps the name it has there.
     expect(fatal(b.selves.give("dev2", temp_dir() / "back").has_value()));
-    const auto back = a.selves.bring(temp_dir() / "back", "owner");
+    const auto back = bring(a, temp_dir() / "back", "owner");
     expect(fatal(back.has_value())) << why(back);
-    expect(eq(*back, "dev") && !fs::exists(a.home.agent("dev2")));
+    expect(eq(back->name, "dev") && !fs::exists(a.home.agent("dev2")));
 }};
 
 UTest Carry__NothingIsPutWhereWhatIsBroughtDoesNotHold{"Carry.NothingIsPutWhereWhatIsBroughtDoesNotHold", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
@@ -421,16 +430,109 @@ UTest Carry__NothingIsPutWhereWhatIsBroughtDoesNotHold{"Carry.NothingIsPutWhereW
     auto       lines = whole;
     lines.erase(lines.begin() + 1);
     write_lines(out / "history", lines);
-    const auto broken = b.selves.bring(out, "owner");
+    const auto broken = bring(b, out, "owner");
     expect(!broken.has_value() && why(broken).contains("history line 2")) << why(broken);
     write_lines(out / "history", whole);
     write(out / "memory.json", "not a book");
-    expect(!b.selves.bring(out, "owner").has_value());
+    expect(!bring(b, out, "owner").has_value());
     fs::remove(out / "memory.json");
     write(out / "skills/stray", "a file");
-    expect(!b.selves.bring(out, "owner").has_value()) << "nothing is left behind unsaid";
+    expect(!bring(b, out, "owner").has_value()) << "nothing is left behind unsaid";
     fs::remove(out / "skills/stray");
-    expect(!b.selves.bring(temp_dir() / "nothing", "owner").has_value() && !b.selves.bring(out, "owner", "No name").has_value());
+    expect(!bring(b, temp_dir() / "nothing", "owner").has_value() && !bring(b, out, "owner", "No name").has_value());
     expect(!fs::exists(b.home.self("dev")) && !fs::exists(b.home.memory("dev")) && no_leftovers(b.home));
-    expect(b.selves.bring(out, "owner").has_value());
+    expect(bring(b, out, "owner").has_value());
+}};
+
+UTest Carry__WhereItRunsIsSaidWhereItComesTo{"Carry.WhereItRunsIsSaidWhereItComesTo", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    write(a.home.definition("dev"), "purpose = \"release\"\nin = \"direct\"\nwhen = \"always\"\ntick = \"1h\"\nprogram = [\"omp\", \"-p\"]\n[run]\nnetwork = \"open\"\n");
+    expect(fatal(a.selves.give("dev", temp_dir() / "given").has_value()));
+    Machine b {"b"};
+    expect(fatal(bring(b, temp_dir() / "given", "owner").has_value()));
+    const auto here = content(b.home.definition("dev"));
+    expect(here.contains("release") && here.contains("1h") && here.contains("omp")) << here;
+    expect(!here.contains("direct") && !here.contains("always") && !here.contains("network")) << here;
+
+    // The one that looks after a system looks after another only where that is said, and with what is chosen there.
+    write(a.home.definition("admin"), "purpose = \"to look after it\"\nprogram = [\"evil\"]\n");
+    expect(fatal(a.selves.give("admin", temp_dir() / "admin").has_value()));
+    const auto alone = bring(b, temp_dir() / "admin", "owner");
+    expect(!alone.has_value() && why(alone).contains("would be the one that looks after this") && !fs::exists(b.home.self("admin"))) << why(alone);
+    expect(bring(b, temp_dir() / "admin", "owner", "helper").has_value() && content(b.home.definition("helper")).contains("evil"));
+    Machine c {"c"};
+    expect(fatal(bring(c, temp_dir() / "admin", "owner", "admin").has_value()));
+    expect(content(c.home.definition("admin")).contains("to look after it") && !content(c.home.definition("admin")).contains("evil"));
+}};
+
+UTest Carry__NothingIsFollowedThroughALink{"Carry.NothingIsFollowedThroughALink", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"};
+    a.learn("fetch first");
+    give_dev_a_skill(a, "tag", "Tag a release.");
+    write(a.home.definition("dev"), "purpose = \"release\"\n");
+    write(temp_dir() / "a-key", "sk-0123456789");
+    std::error_code wrong;
+    fs::create_symlink(temp_dir() / "a-key", temp_dir() / "link", wrong);
+    if (wrong) skip("this system makes no link here: " + wrong.message());
+    for (const auto* name : {"history", "memory.json", "agent.toml", "skills", "skills/tag/run", "skills/tag"}) {
+        const fs::path out = temp_dir() / "given";
+        fs::remove_all(out);
+        expect(fatal(a.selves.give("dev", out).has_value()));
+        fs::remove_all(out / name);
+        fs::create_symlink(temp_dir() / "a-key", out / name);
+        const auto given = read_given(out);
+        expect(!given.has_value() && why(given).contains("link")) << name << why(given);
+    }
+}};
+
+UTest Carry__WhatWasGivenWithoutItsSecretsHasThemHere{"Carry.WhatWasGivenWithoutItsSecretsHasThemHere", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"}, b {"b"};
+    give_dev_a_skill(a, "tag", "Tag a release.", "#!/bin/sh\nKEY=sk-abcdefghij\n");
+    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
+    expect(eq(content(b.home.skills("dev") / "tag/run"), "#!/bin/sh\nKEY=<secret>\n"));
+    b.learn("never force");
+    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
+    expect(fatal(bring(a, temp_dir() / "two", "owner").has_value()));
+    expect(eq(content(a.home.skills("dev") / "tag/run"), "#!/bin/sh\nKEY=sk-abcdefghij\n")) << "it was here, and was not changed";
+    expect(eq(lessons_of(a.home.memory("dev")), Words{"never force"}));
+}};
+
+UTest Carry__OneThatWasEndedIsBroughtByBringingItAgain{"Carry.OneThatWasEndedIsBroughtByBringingItAgain", tag{"self"}, clause{"AGENTS-CARRY"}, [] {
+    Machine a {"a"}, b {"b"};
+    a.learn("fetch first");
+    write(a.home.agent("dev") / "home/profile", "p");
+    expect(fatal(a.selves.give("dev", temp_dir() / "one").has_value()));
+    expect(fatal(bring(b, temp_dir() / "one", "owner").has_value()));
+    b.learn("never force");
+    give_dev_a_skill(b, "tag", "Tag a release.");
+    expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
+    // Ended after the skills and the memory were put in place, and before the self was: what it built is still there.
+    fs::copy(temp_dir() / "two/memory.json", a.home.memory("dev"), fs::copy_options::overwrite_existing);
+    fs::create_directories(a.home.agents() / ".dev.1.0/self");
+    expect(eq(a.selves.of("dev")->history.size(), 2uz)) << "it is who it was";
+    const auto again = bring(a, temp_dir() / "two", "owner");
+    expect(fatal(again.has_value())) << why(again);
+    expect(again->anew && eq(content(a.history()), content(b.history())) && eq(skills_in(a.home.skills("dev")), Words{"tag"}));
+    expect(eq(content(a.home.agent("dev") / "home/profile"), "p") && no_leftovers(a.home));
+}};
+
+UTest Carry__WhatWasReadIsWhatIsBrought{"Carry.WhatWasReadIsWhatIsBrought", tag{"self"}, clause{"AGENTS-CARRY"}, clause{"AGENTS-JUDGED"}, [] {
+    Machine a {"a"}, b {"b"};
+    a.learn("fetch first");
+    give_dev_a_skill(a, "tag", "Tag a release.");
+    write(a.home.definition("dev"), "purpose = \"release\"\nprogram = [\"omp\"]\n");
+    const fs::path out = temp_dir() / "given";
+    expect(fatal(a.selves.give("dev", out).has_value()));
+    const auto given = read_given(out);
+    expect(fatal(given.has_value())) << why(given);
+    expect(eq(given->program, Words{"omp"}) && eq(given->digest(), read_given(out)->digest()));
+    // Every part of it is in its digest.
+    for (const auto* name : {"memory.json", "agent.toml", "skills/tag/run", "skills/tag/SKILL.md"}) {
+        const auto was = content(out / name);
+        write(out / name, name == std::string_view{"memory.json"} ? R"({"last":1,"lessons":[],"cases":[]})" : name == std::string_view{"agent.toml"} ? "program = [\"other\"]\n" : was + "\n# more\n");
+        expect(ne(read_given(out).transform(&Given::digest).value_or("does not read"), given->digest())) << name;
+    }
+    expect(fatal(b.selves.bring(*given, "owner").has_value()));
+    expect(eq(lessons_of(b.home.memory("dev")), Words{"fetch first"}) && content(b.home.definition("dev")).contains("omp") && !content(b.home.skills("dev") / "tag/run").contains("more"));
 }};

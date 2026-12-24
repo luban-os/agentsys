@@ -8,7 +8,8 @@ AGENTS-DEFINITION-READS
 AGENTS-SELF
 # a fork is another self, from where its parent had come, with what is passed and nothing private
 AGENTS-FORK
-# a self is given whole, with nothing secret added, and replaces one here only where it goes on from it
+# a self is given whole, with nothing secret added, and replaces one here only where it goes on from it; what would act by
+# itself is not brought
 AGENTS-CARRY
 # what was learnt is found again by rules; what is private stays, and what does not read is not written over
 AGENTS-MEMORY
@@ -29,5 +30,8 @@ AGENTS-SENSE
 AGENTS-TELL
 # whoever's system it is sees what they should know, once, and what was done that cannot be taken back
 AGENTS-NOTICES
-# whether somebody may is asked of the system for each thing that has a consequence, as the one who asks
+# whether somebody may is asked of the system for each thing that has a consequence, as the one who asks; what is let is
+# what was asked, all of it, and nothing else
 AGENTS-JUDGED
+# what agent programs wrote down is found where each writes it, and an agent does not say that this is somewhere else
+AGENTS-SESSIONS

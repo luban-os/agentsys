@@ -31,14 +31,33 @@ namespace luban::agentsys {
 
 namespace fs = std::filesystem;
 
+namespace {
+
+// A directory beneath a home, which an agent can write in: through no link, or it would be whatever that one says. What
+// is the first beneath a person's own home the person may have put elsewhere: an agent has it at that name, and cannot
+// change it for another.
+bool is_itself(const fs::path& home, std::string_view beneath, bool persons) {
+    std::error_code none;
+    auto            at = home;
+    bool            first = persons;
+    for (const auto part : beneath | std::views::split('/')) {
+        at /= std::string_view{part};
+        if (!std::exchange(first, false) && fs::is_symlink(at, none)) return false;
+    }
+    return fs::is_directory(at, none);
+}
+
+}  // namespace
+
 std::vector<Sessions> sessions_of(const Home& home, System& system) {
     const auto            manners = manners_known(system.manners());
     std::vector<Sessions> out;
     std::error_code       none;
     const auto add = [&](const std::string& program, const std::string& agent, const std::string& said, const fs::path& its_home) {
         if (said.empty() || said == "private") return;
-        auto directory = said.starts_with("~/") ? plain(its_home / said.substr(2)) : said;
-        if (fs::is_directory(directory, none) && !std::ranges::contains(out, directory, &Sessions::directory)) out.push_back({program, agent, std::move(directory)});
+        const bool at_home   = said.starts_with("~/");
+        auto       directory = at_home ? plain(its_home / said.substr(2)) : said;
+        if ((at_home ? is_itself(its_home, std::string_view{said}.substr(2), agent.empty()) : fs::is_directory(directory, none)) && !std::ranges::contains(out, directory, &Sessions::directory)) out.push_back({program, agent, std::move(directory)});
     };
     if (!home.person.empty())
         for (const auto& [program, manner] : manners) add(program, {}, manner.sessions, home.person);

@@ -597,7 +597,7 @@ std::string track_of(std::string_view agent, std::string_view name) {
 
 Tracks read_tracks(std::string_view text) {
     Tracks     out;
-    const auto all = Json::parse(text, nullptr, false);
+    const auto all = read_json(text);
     if (!all.is_object()) return out;
     for (auto it = all.begin(); it != all.end(); ++it) {
         const auto& one = it.value();

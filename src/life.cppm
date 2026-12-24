@@ -32,6 +32,16 @@ import openas;
 
 namespace luban::agentsys {
 
+namespace {
+
+// The run a line is about; nothing where it names none.
+std::optional<RunId> run_in(const Json& with) {
+    const auto it = with.find("run");
+    return it != with.end() && it->is_number_unsigned() ? std::optional{it->get<RunId>()} : std::nullopt;
+}
+
+}  // namespace
+
 Life::Known& Life::known_of(const std::string& agent) {
     const auto [it, anew] = known_.try_emplace(agent);
     if (!anew) return it->second;
@@ -40,8 +50,9 @@ Life::Known& Life::known_of(const std::string& agent) {
     for (const auto& e : self->history) {
         // The runs of another system, before it was brought here, have the numbers of that one.
         if (e.what == "brought") it->second = {};
-        if (e.what == "began") it->second.began.insert(e.with.value("run", RunId{0}));
-        if (e.what == "ended") it->second.ended.insert(e.with.value("run", RunId{0}));
+        const auto run = run_in(e.with);
+        if (run && e.what == "began") it->second.began.insert(*run);
+        if (run && e.what == "ended") it->second.ended.insert(*run);
     }
     return it->second;
 }

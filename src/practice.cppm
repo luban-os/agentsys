@@ -22,15 +22,20 @@ public:
     Answer make(const std::string& whose, const std::string& name, const Json& with);
     // Whether its check returns 0, tried apart so that it leaves nothing, and gets nothing that run `as` has not.
     Answer check(const std::string& whose, const std::string& name, const Json& with, As as);
-    Answer share(const std::string& whose, const std::string& name, bool replace);
+    // `content`: what it was when somebody was asked about it, and is still.
+    Answer share(const std::string& whose, const std::string& name, bool replace, const std::string& content = {});
     Answer remove(const std::string& whose, const std::string& name);
     Answer reflex(const std::string& whose, const std::string& name, bool on);
 
+    // What there is of it now, by its digest; empty where there is none, or it does not read.
+    std::string content(const std::string& whose, const std::string& name);
     // Whose a skill of that name is for an agent: its own, else the system's; nothing where there is none.
     std::optional<std::string> whose(const std::string& agent, const std::string& name);
     // What there is for a problem, in a line for whoever has it; and what runs for it by itself.
     std::string         line_for(const std::string& agent, std::string_view print);
     std::optional<Kept> by_itself(const std::string& agent, std::string_view print);
+    // The skill whose program a file is, of those an agent sees, as a place; empty where it is none's.
+    std::string         place_of(const std::string& agent, const std::filesystem::path& program);
     // What was done about a problem, as the memory has it, and how it went.
     void went(const Json& settled);
 
@@ -47,6 +52,8 @@ private:
 
 // A skill as a grant and the memory name it.
 std::string place_of_skill(const std::string& whose, std::string_view name);
+// How the memory says that one was run, before its place, and after it that it failed.
+inline constexpr std::string_view kRanSkill = "skill.run ", kFailed = " failed";
 
 }  // namespace luban::agentsys
 
@@ -186,14 +193,17 @@ Answer Practice::check(const std::string& whose, const std::string& name, const 
     return out;
 }
 
-Answer Practice::share(const std::string& whose, const std::string& name, bool replace) {
+Answer Practice::share(const std::string& whose, const std::string& name, bool replace, const std::string& content) {
     const auto held = selves_.hold();
     if (whose.empty()) return refused(std::format("skill {}", name), "is the system's already");
     const auto kept = one(whose, name);
     if (!kept) return std::unexpected(kept.error());
-    // It goes to all as it is: one with a key in it does not.
-    for (const auto* file : {"SKILL.md", "skill.toml", "run", "check"})
-        if (const auto text = read_file(kept->at / file).value_or(std::nullopt); text && selves_.system().without_secrets(*text) != *text)
+    // It goes to all as it is: one with a key in any of its files does not. And it is the one that was asked about.
+    const auto files = files_of_skill(kept->at);
+    if (!files) return std::unexpected(files.error());
+    if (!content.empty() && content_of(kept->at).value_or("") != content) return refused(std::format("skill {}", name), "is another by now than the one that was asked about", std::format("luban skill share {}", name));
+    for (const auto& [file, text] : *files)
+        if (selves_.system().without_secrets(text) != text)
             return refused(std::format("skill {}", name), std::format("holds a secret, in its {}", file), "let it read the secret where it is kept");
     const auto shared = share_skill(selves_.home().skills(whose), name, selves_.home().skills({}), replace);
     if (!shared) return std::unexpected(shared.error());
@@ -231,6 +241,12 @@ Answer Practice::reflex(const std::string& whose, const std::string& name, bool 
     return one(whose, name).transform([](const Kept& k) { return to_json(k); });
 }
 
+std::string Practice::content(const std::string& whose, const std::string& name) {
+    const auto held = selves_.hold();
+    const auto kept = one(whose, name);
+    return kept ? content_of(kept->at).value_or("") : std::string{};
+}
+
 std::string Practice::line_for(const std::string& agent, std::string_view print) {
     const auto held = selves_.hold();
     const auto fit = fitting(all(agent), {.words = {}, .verb = {}, .place = {}, .print = std::string{print}}, 1);
@@ -240,25 +256,36 @@ std::string Practice::line_for(const std::string& agent, std::string_view print)
                        k.skill.runs ? std::format("luban skill run {}", k.skill.name) : std::format("luban show skill/{}", k.skill.name));
 }
 
+std::string Practice::place_of(const std::string& agent, const std::filesystem::path& program) {
+    const auto held = selves_.hold();
+    for (const auto& k : all(agent))
+        if (plain(k.at / "run") == plain(program)) return place_of_skill(k.agent, k.skill.name);
+    return {};
+}
+
 std::optional<Kept> Practice::by_itself(const std::string& agent, std::string_view print) {
     const auto held = selves_.hold();
     return reflex_for(all(agent), print);
 }
 
 void Practice::went(const Json& settled) {
-    constexpr std::string_view kRan = "skill.run ";
-    for (const auto& c : settled)
-        for (const auto& did : c.value("did", std::vector<std::string>{})) {
-            if (!did.starts_with(kRan)) continue;
+    for (const auto& c : settled) {
+        const auto all = c.value("did", std::vector<std::string>{});
+        for (const auto& did : all) {
+            if (!did.starts_with(kRanSkill) || did.ends_with(kFailed)) continue;
             // `skills/<name>`, or `agents/<agent>/skills/<name>`.
-            const auto place = std::string_view{did}.substr(kRan.size());
+            const auto place = std::string_view{did}.substr(kRanSkill.size());
             const auto name  = std::string{place.substr(place.rfind('/') + 1)};
             const auto agent = place.starts_with(at::agents) ? std::string{place.substr(at::agents.size() + 1, place.find('/', at::agents.size() + 1) - at::agents.size() - 1)} : std::string{};
             const auto held  = selves_.hold();
-            if (!one(agent, name)) continue;
-            const bool moved = changes(agent, name, [&](Track t) { return used(std::move(t), c.value("solved", false), now()); });
+            // It is judged by the problem it says it is for: what else was in hand says nothing of it.
+            const auto kept = one(agent, name);
+            if (!kept || !std::ranges::contains(kept->skill.problems, c.value("print", std::string{}))) continue;
+            const bool solved = c.value("solved", false) && !std::ranges::contains(all, did + std::string{kFailed});
+            const bool moved  = changes(agent, name, [&](Track t) { return used(std::move(t), solved, now()); });
             if (const auto done = told_if(moved, agent, name); !done) selves_.system().note({{"what", "a history is not written"}, {"why", text_of(done.error())}});
         }
+    }
 }
 
 }  // namespace luban::agentsys

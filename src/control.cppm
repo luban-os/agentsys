@@ -88,9 +88,10 @@ constexpr std::size_t kFailures = 5;
 constexpr std::size_t kSaid     = 4000;    // bytes that are said to an agent at once
 
 // As a person writes: the line, and then the key that sends it. A program takes what comes all at once for something
-// pasted, and would wait for more.
-void type(std::shared_ptr<Terminal> terminal, std::string text) {
-    std::thread([terminal = std::move(terminal), text = std::move(text)] {
+// pasted, and would wait for more. It is one line, whoever's words are in it: a key among them would send what comes
+// before it, and what comes after would stand there as if the system said it.
+void type(std::shared_ptr<Terminal> terminal, std::string_view text) {
+    std::thread([terminal = std::move(terminal), text = in_one_line(text)] {
         if (!terminal->write(text)) return;
         std::this_thread::sleep_for(400ms);
         static_cast<void>(terminal->write("\r"));
@@ -182,7 +183,7 @@ Result<void> Control::say(const Run& at, const Asker& who, std::string_view text
     }
     auto terminal = system_.terminal(at.id);
     if (!terminal) return refused(called, "cannot be reached at its terminal");
-    type(std::move(terminal), std::move(line));
+    type(std::move(terminal), line);
     return {};
 }
 
@@ -198,6 +199,7 @@ void Control::look(bool news) {
         looked_ = Clock::now();
         stale_  = false;
         life_.saw(all_);
+        experience_.saw(all_);
     }
     stays_ = false;
     for (const auto& agent : always) {
@@ -228,6 +230,7 @@ void Control::look(bool news) {
             if (!started) {
                 k.why = std::format("cannot be started: {}", text_of(started.error()));
                 k.failed.push_back(Clock::now());
+                if (k.failed.size() == kFailures) system_.happened(Weight::now, "agent failed", std::format("{}/{}", at::agents, agent.name), std::format("agent {} {}", agent.name, k.why));
             }
         }
     }
@@ -278,10 +281,9 @@ void Control::converse(const Identity& agent, Kept& k, bool news) {
 }
 
 void Control::tell(Kept& k, std::string text) {
-    std::ranges::replace(text, '\n', ' ');
     k.quiet = k.wrote = Clock::now();
     k.in_hand = true;
-    type(k.terminal, std::move(text));
+    type(k.terminal, text);
 }
 
 }  // namespace luban::agentsys

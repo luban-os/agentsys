@@ -47,6 +47,27 @@ struct Passing {
     std::vector<std::string> words;    // what is about these
 };
 
+// A self that was given, read whole: what is asked about it, and what is put here after that, is this.
+struct Given {
+    std::string                from;                   // the directory
+    Self                       self;
+    std::string                head, history;
+    std::optional<std::string> memory, definition;
+    std::vector<std::string>   program;                // the one its definition names
+    std::map<std::string, std::map<std::string, std::string, std::less<>>> skills;    // their files, by the skills' names
+
+    std::string digest() const;    // the SHA-256 of all of it
+};
+// The whole of its history follows line by line, and all of it reads, or it is said what does not. Nothing is followed
+// through a link: what is brought is what lies there.
+Result<Given> read_given(const std::filesystem::path& directory);
+
+// The name an agent that was brought is under, and whether anything came: what is here already is not brought again.
+struct Brought {
+    std::string name;
+    bool        anew { false };
+};
+
 // The selves of a system's agents. A program has one: what a self is made of is changed through it, or while it is held.
 class Selves {
 public:
@@ -68,9 +89,10 @@ public:
     Result<Self> fork(std::string_view parent, std::string_view name, const Passing& passing, std::string_view by);
     // The whole self, into an empty or missing directory.
     Result<void> give(std::string_view name, const std::filesystem::path& directory);
-    // A self that was given. One that is not here is put under its name, or `name`; one that is here is replaced only by
-    // what goes on from here. The name it is under.
-    Result<std::string> bring(const std::filesystem::path& directory, std::string_view by, std::string_view name = {});
+    // A self that was given. One that is not here is put under its name, or `name`, which has to be said for the one that
+    // looks after the system; one that is here is replaced only by what goes on from here. Nothing of it acts by itself:
+    // where its program runs, and that it is always there, is not brought.
+    Result<Brought> bring(const Given& given, std::string_view by, std::string_view name = {});
 
 private:
     Home                         home_;
@@ -83,8 +105,10 @@ private:
 module :private;
 
 import nlohmann.json;
+import luban.agentsys.identity;
 import luban.agentsys.memory;
 import luban.agentsys.skills;
+import luban.agentsys.written;
 import luban.sha.sha256;
 import mcpplibs.os.fs;
 import mcpplibs.os.random;
@@ -110,7 +134,7 @@ std::string written_entry(const Entry& e) {
 }
 
 std::optional<Entry> read_entry(std::string_view line) {
-    const auto json = Json::parse(line, nullptr, false);
+    const auto json = read_json(line);
     if (!json.is_object()) return std::nullopt;
     try {
         const auto kind = std::ranges::find(kKinds, json.at("kind").get<std::string>());
@@ -211,6 +235,12 @@ Json cleaned(System& system, Json json) {
 Result<fs::path> aside(const Home& home, std::string_view name) {
     std::error_code wrong;
     fs::create_directories(home.agents(), wrong);
+    // What one that was ended left there is a copy, or was replaced.
+    std::vector<fs::path> left;
+    for (const auto& one : fs::directory_iterator{home.agents(), wrong})
+        if (one.path().filename().string().starts_with(std::format(".{}.", name))) left.push_back(one.path());
+    for (const auto& one : left) fs::remove_all(one, wrong);
+    wrong.clear();
     for (int n = 0; n < 100 && !wrong; ++n)
         if (auto at = home.agents() / std::format(".{}.{}.{}", name, now(), n); fs::create_directory(at, wrong)) return at;
     return refused(home.agents().string(), wrong ? wrong.message() : "has no name free for a directory to work in");
@@ -221,7 +251,9 @@ bool has_of_a_self(const Home& home, std::string_view name) {
     return std::ranges::any_of(kOfASelf, [&](std::string_view part) { return fs::exists(fs::symlink_status(home.agent(name) / part, none)); });
 }
 
-// What was built takes the place of the agent's directory, in one step; what there is no part of a self goes over to it.
+// What was built takes the place of the agent's directory in one step where there is none. Where there is one, only what is
+// of the self is replaced, part by part, and the self itself last: ended between two, the agent is who it was, with all
+// that is its body's, and bringing the same again does the rest.
 Result<void> put_in_place(const Home& home, std::string_view name, const fs::path& built) {
     const auto      to = home.agent(name);
     std::error_code wrong;
@@ -235,13 +267,24 @@ Result<void> put_in_place(const Home& home, std::string_view name, const fs::pat
         return {};
     }
     if (type != fs::file_type::directory) return drop("is a link, or no directory");
-    if (const auto swapped = disk::exchange(built, to); !swapped) return drop(swapped.error().message());
-    std::vector<fs::path> rest;    // of what was there, which is in `built` now
-    for (const auto& one : fs::directory_iterator{built, wrong})
-        if (!std::ranges::contains(kOfASelf, one.path().filename().string())) rest.push_back(one.path().filename());
-    bool carried = !wrong;
-    for (const auto& file : rest) carried = disk::rename(built / file, to / file, false).has_value() && carried;
-    if (!carried) return refused(to.string(), "is in place, and not all that was beside its self is", std::format("the rest is in {}", built.string()));
+    const auto there = [&](const fs::path& at) { return fs::exists(fs::symlink_status(at, wrong)); };
+    for (const auto part : kOfASelf | std::views::reverse) {
+        const auto anew = built / part, old = to / part;
+        if (there(anew) && there(old)) {
+            // Where two names cannot be swapped in one step, the old one is moved aside first.
+            if (disk::exchange(anew, old)) continue;
+            const auto kept = built / std::format("{}.was", part);
+            if (const auto moved = disk::rename(old, kept, false); !moved) return drop(moved.error().message());
+            if (const auto moved = disk::rename(anew, old, false); !moved) return static_cast<void>(disk::rename(kept, old, false)), drop(moved.error().message());
+        } else if (there(anew)) {
+            if (const auto moved = disk::rename(anew, old, false); !moved) return drop(moved.error().message());
+        } else if (there(old)) {
+            if (const auto moved = disk::rename(old, built / std::format("{}.was", part), false); !moved) return drop(moved.error().message());
+        }
+    }
+    for (const auto beside : {"agent.toml"})    // where there is none yet
+        if (there(built / beside) && !there(to / beside))
+            if (const auto moved = disk::rename(built / beside, to / beside, false); !moved) return drop(moved.error().message());
     fs::remove_all(built, wrong);
     return {};
 }
@@ -293,18 +336,27 @@ Result<void> pass_skills(const Home& home, std::string_view parent, std::string_
     return {};
 }
 
-// All that is in the `skills/` that is brought is a skill, or nothing is brought: none is left behind unsaid.
-Result<void> bring_skills(const fs::path& from, const fs::path& into, const fs::path& lies) {
-    std::error_code wrong;
-    if (fs::symlink_status(from, wrong).type() == fs::file_type::not_found) return {};
-    const auto names = skills_in(from);
-    for (const auto& one : fs::directory_iterator{from, wrong})
-        if (const auto file = one.path().filename().string(); file != "pkgs" && !std::ranges::contains(names, file))
-            return refused(one.path().string(), "is no skill: a link, or no directory with a skill's name");
-    if (wrong) return refused(from.string(), wrong.message());
-    for (const auto& one : names)
-        if (auto done = copy_skill(from, into, one, lies); !done) return done;
+// A file that is here, and was given without what looked like its secrets, is the one that is here.
+Result<void> bring_skills(System& system, const Given& given, const fs::path& into, const fs::path& lies) {
+    for (auto [name, files] : given.skills) {
+        if (const auto here = files_of_skill(lies / name))
+            for (auto& [file, text] : files)
+                if (const auto it = here->find(file); it != here->end() && it->second != text && system.without_secrets(it->second) == text) text = it->second;
+        if (auto done = write_skill(files, into / name); !done) return done;
+        if (auto done = write_recipe(into, name, lies); !done) return done;
+    }
     return {};
+}
+
+// Of a definition that was written elsewhere: what the agent is for, its program, and how often it looks around. Where
+// it runs, what it is given there, and that it is always there, is said on the system it comes to; of the one that looks
+// after this system, its program as well.
+Result<std::string> definition_brought(std::string_view name, const Given& given) {
+    Written said {*given.definition};
+    Said    kept {.purpose = said.word("purpose"), .in = {}, .when = {}, .tick = said.word("tick"), .program = {}};
+    said.leave_the_rest();
+    if (name != kAdmin && !given.program.empty()) kept.program = given.program;
+    return with_said({}, kept);
 }
 
 // The name under which a number is here; nothing where it is not. A head that cannot be read may be that number's.
@@ -314,7 +366,7 @@ Result<std::optional<std::string>> name_here(const Home& home, std::string_view 
         const auto text = read_file(file);
         if (!text) return refused(file.string(), text.error());
         if (!*text) continue;
-        const auto head  = Json::parse(**text, nullptr, false);
+        const auto head  = read_json(**text);
         const bool reads = head.is_object() && head.contains("number") && head["number"].is_string();
         if (!reads) return refused(file.string(), "does not read", "put it right, or move it away");
         if (head["number"].get<std::string>() == number) return std::optional{name};
@@ -330,7 +382,7 @@ Result<void> write_given(const Home& home, System& system, std::string_view name
     const auto memory = read_file(home.memory(name));
     if (!memory) return refused(home.memory(name).string(), memory.error());
     if (*memory) {
-        const auto book = Json::parse(**memory, nullptr, false);
+        const auto book = read_json(**memory);
         if (!book.is_object()) return refused(home.memory(name).string(), "does not read", "put it right, or move it away");
         if (auto done = put(to / "memory.json", cleaned(system, book).dump(-1, ' ', false, Json::error_handler_t::replace)); !done) return done;
     }
@@ -348,23 +400,17 @@ Result<void> write_given(const Home& home, System& system, std::string_view name
     return put(to / kHead, stored.head);
 }
 
-// What was brought from `from`, as the directory of an agent is, to lie at `name`'s.
-Result<void> write_brought(const Home& home, const fs::path& from, const Stored& brought, std::string_view history, std::string_view name, const fs::path& built) {
-    if (auto done = put(built / "self" / kHead, brought.head); !done) return done;
+// What was given, as the directory of an agent is, to lie at `name`'s.
+Result<void> write_brought(const Home& home, System& system, const Given& given, std::string_view history, std::string_view name, const fs::path& built) {
+    if (auto done = put(built / "self" / kHead, given.head); !done) return done;
     if (auto done = put(built / "self" / kHistory, history); !done) return done;
-    const auto memory = read_file(from / "memory.json");
-    if (!memory) return refused((from / "memory.json").string(), memory.error());
-    if (*memory) {
-        if (!parse_book(**memory)) return refused((from / "memory.json").string(), "does not read");
-        if (auto done = put(built / "memory.json", **memory); !done) return done;
-    }
-    if (auto done = bring_skills(from / "skills", built / "skills", home.skills(name)); !done) return done;
+    if (given.memory)
+        if (auto done = put(built / "memory.json", *given.memory); !done) return done;
+    if (auto done = bring_skills(system, given, built / "skills", home.skills(name)); !done) return done;
     // A definition that is here was written here, and stays.
     std::error_code none;
-    if (fs::exists(home.definition(name), none)) return {};
-    const auto definition = read_file(from / "agent.toml");
-    if (!definition) return refused((from / "agent.toml").string(), definition.error());
-    return *definition ? put(built / "agent.toml", **definition) : Result<void>{};
+    if (!given.definition || fs::exists(home.definition(name), none)) return {};
+    return definition_brought(name, given).and_then([&](const std::string& toml) { return put(built / "agent.toml", toml); });
 }
 
 }  // namespace
@@ -378,8 +424,8 @@ std::string Self::name() const {
 }
 
 Result<Self> read_self(std::string_view head, std::string_view history) {
+    if (!read_json(head).is_object()) return refused("self.json", "does not read");
     const auto json = nlohmann::json::parse(head, nullptr, false);
-    if (!json.is_object()) return refused("self.json", "does not read");
     Self out;
     try {
         if (const auto version = json.at("openself").get<std::string>(); version != kOpenself)
@@ -410,6 +456,58 @@ Result<Self> read_self(std::string_view head, std::string_view history) {
         out.history.push_back(std::move(*entry));
     }
     if (out.history.empty()) return refused("history", "has no line, and a self has the one that says it was made");
+    return out;
+}
+
+std::string Given::digest() const {
+    // Each part with its length, so that no two of them read as others.
+    std::string all;
+    const auto  add = [&](std::string_view part) { all += std::format("{}:{}\n", part.size(), part); };
+    add(head), add(history), add(memory.value_or("")), add(definition.value_or(""));
+    for (const auto& [name, files] : skills) {
+        add(name);
+        for (const auto& [file, text] : files) add(file), add(text);
+        add({});
+    }
+    return luban::sha256::hex(all);
+}
+
+Result<Given> read_given(const std::filesystem::path& directory) {
+    std::error_code wrong;
+    for (const std::string_view name : {kHead, kHistory, std::string_view{"memory.json"}, std::string_view{"skills"}, std::string_view{"agent.toml"}})
+        if (fs::is_symlink(directory / name, wrong)) return refused((directory / name).string(), "is a link, and what is brought is brought as it lies there");
+    auto stored = stored_in(directory);
+    if (!stored) return std::unexpected(stored.error());
+    Given out {.from = plain(directory), .self = std::move(stored->self), .head = std::move(stored->head), .history = std::string{whole_lines(stored->history)}, .memory = {}, .definition = {}, .program = {}, .skills = {}};
+    for (const auto& [name, into] : {std::pair{"memory.json", &out.memory}, std::pair{"agent.toml", &out.definition}}) {
+        auto text = read_file(directory / name);
+        if (!text) return refused((directory / name).string(), text.error());
+        *into = std::move(*text);
+    }
+    if (out.memory && !parse_book(*out.memory)) return refused((directory / "memory.json").string(), "does not read");
+    if (out.definition) {
+        const auto is = read_identity("given", *out.definition);
+        if (!is) {
+            auto problems = is.error();
+            for (auto& p : problems) p.where = std::format("{}: {}", (directory / "agent.toml").string(), p.where);
+            return std::unexpected(std::move(problems));
+        }
+        out.program = is->program;
+    }
+    // All that is among the skills is one, or nothing is brought: none is left behind unsaid.
+    const auto from = directory / "skills";
+    if (fs::symlink_status(from, wrong).type() == fs::file_type::not_found) return out;
+    const auto names = skills_in(from);
+    wrong.clear();
+    for (const auto& one : fs::directory_iterator{from, wrong})
+        if (const auto file = one.path().filename().string(); file != "pkgs" && !std::ranges::contains(names, file))
+            return refused(one.path().string(), "is no skill: a link, or no directory with a skill's name");
+    if (wrong) return refused(from.string(), wrong.message());
+    for (const auto& name : names) {
+        auto files = files_of_skill(from / name);
+        if (!files) return std::unexpected(files.error());
+        out.skills.emplace(name, std::move(*files));
+    }
     return out;
 }
 
@@ -491,12 +589,10 @@ Result<void> Selves::give(std::string_view name, const std::filesystem::path& di
     return {};
 }
 
-Result<std::string> Selves::bring(const std::filesystem::path& directory, std::string_view by, std::string_view name) {
-    const auto brought = stored_in(directory);    // the whole chain, before anything is done
-    if (!brought) return std::unexpected(brought.error());
-    const Self& self = brought->self;
+Result<Brought> Selves::bring(const Given& given, std::string_view by, std::string_view name) {
+    const Self& self = given.self;
     std::string to   = name.empty() ? self.name() : std::string{name};
-    if (!is_agents_name(to)) return refused(directory.string(), std::format("cannot be put under the name `{}`", to), "give it a name");
+    if (!is_agents_name(to)) return refused(given.from, std::format("cannot be put under the name `{}`", to), "give it a name");
     const auto held = hold();
     const auto here = name_here(home_, self.number);
     if (!here) return std::unexpected(here.error());
@@ -505,14 +601,17 @@ Result<std::string> Selves::bring(const std::filesystem::path& directory, std::s
         to = **here;
         const auto local = stored_in(home_.self(to));
         if (!local) return std::unexpected(local.error());
+        if (local->self.tip == self.tip) return Brought{to, false};    // the same is here
         // It goes on from here if the last line here is one of its own.
-        if (local->self.tip != self.tip && !std::ranges::contains(self.history, local->self.tip, &Entry::before))
+        if (!std::ranges::contains(self.history, local->self.tip, &Entry::before))
             return refused(std::format("agent {}", to), "is here, and both went their own way: what is brought does not go on from its last line",
                            "there are never two of one: go on with one of them, or fork it");
     } else if (has_of_a_self(home_, to)) {
         return refused(std::format("agent {}", to), "is another self's name here, or has memory or skills of its own", "bring it under another name");
+    } else if (to == kAdmin && name != kAdmin) {
+        return refused(given.from, "is the self of an agent that looked after a system, and would be the one that looks after this", "say that it is to be, or another name: luban agent import <directory> --as admin");
     }
-    std::string history {whole_lines(brought->history)};
+    std::string history = given.history;
     if (!*here && !self.name().empty() && to != self.name()) {
         const Entry renamed {.n = self.history.size() + 1, .before = self.tip, .when = now(), .kind = Entry::Kind::fact, .what = "renamed",
                              .with = cleaned(system_, {{"name", to}, {"was", self.name()}, {"by", by}})};
@@ -520,14 +619,14 @@ Result<std::string> Selves::bring(const std::filesystem::path& directory, std::s
     }
     const auto built = aside(home_, to);
     if (!built) return std::unexpected(built.error());
-    if (auto done = write_brought(home_, directory, *brought, history, to, *built); !done) {
+    if (auto done = write_brought(home_, system_, given, history, to, *built); !done) {
         std::error_code ignored;
         fs::remove_all(*built, ignored);
         return std::unexpected(done.error());
     }
     if (auto placed = put_in_place(home_, to, *built); !placed) return std::unexpected(placed.error());
-    system_.note({{"what", "self brought"}, {"agent", to}, {"number", self.number}, {"by", system_.without_secrets(by)}, {"from", plain(directory)}});
-    return to;
+    system_.note({{"what", "self brought"}, {"agent", to}, {"number", self.number}, {"by", system_.without_secrets(by)}, {"from", given.from}});
+    return Brought{to, true};
 }
 
 }  // namespace luban::agentsys

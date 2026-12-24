@@ -31,6 +31,12 @@ inline constexpr std::string_view runs = "runs", agents = "agents", memory = "me
 
 std::int64_t now();    // milliseconds since 1970
 
+// A JSON text; discarded where it does not read, or nests deeper than anything that is written here: what is made of it is
+// copied and written by functions that call themselves.
+Json read_json(std::string_view text);
+// The same words where a person or a program reads them line by line: nothing in it ends the line, or moves on a terminal.
+std::string in_one_line(std::string_view text);
+
 // A file whole, or what kept it from being read; nothing where there is none.
 std::expected<std::optional<std::string>, std::string> read_file(const std::filesystem::path& file);
 // Replaces it as a whole, and is on the disk when this returns: a reader finds the old text or the new, whenever the
@@ -66,6 +72,34 @@ std::string text_of(const Problems& problems) {
 
 std::int64_t now() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+Json read_json(std::string_view text) {
+    constexpr int kDeep = 64;
+    int  deep   = 0;
+    bool quoted = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quoted) {
+            if (c == '\\') ++i;
+            else quoted = c != '"';
+        } else if (c == '"') quoted = true;
+        else if (c == '[' || c == '{') {
+            if (++deep > kDeep) return Json(Json::value_t::discarded);
+        } else if (c == ']' || c == '}') --deep;
+    }
+    return Json::parse(text, nullptr, false);
+}
+
+std::string in_one_line(std::string_view text) {
+    std::string out {text};
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const auto c = static_cast<unsigned char>(out[i]);
+        if (c < 0x20 || c == 0x7f) out[i] = ' ';
+        // U+0080 to U+009f, which a terminal takes for what begins with an escape.
+        else if (c == 0xc2 && i + 1 < out.size() && static_cast<unsigned char>(out[i + 1]) >= 0x80 && static_cast<unsigned char>(out[i + 1]) < 0xa0) out[i] = out[i + 1] = ' ';
+    }
+    return out;
 }
 
 std::expected<std::optional<std::string>, std::string> read_file(const std::filesystem::path& file) {

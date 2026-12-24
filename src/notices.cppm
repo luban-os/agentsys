@@ -44,7 +44,7 @@ constexpr std::size_t kUnseen = 20;     // of one agent: one that says more says
 
 // What does not read is nothing: it is told once more by whoever it matters to.
 Json Notices::read() const {
-    auto json = Json::parse(read_file(file_).value_or(std::nullopt).value_or("[]"), nullptr, false);
+    auto json = read_json(read_file(file_).value_or(std::nullopt).value_or("[]"));
     return json.is_array() ? json : Json::array();
 }
 

@@ -43,6 +43,7 @@ import luban.agentsys.notices;
 import luban.agentsys.roster;
 import luban.agentsys.self;
 import luban.agentsys.sessions;
+import luban.sha.sha256;
 
 namespace luban::agentsys {
 
@@ -70,6 +71,39 @@ std::string_view after_dot(std::string_view verb) { return verb.substr(verb.find
 
 std::string place_of(std::string_view name) { return name.empty() ? std::string{at::agents} : std::format("{}/{}", at::agents, name); }
 
+// The place, and beneath it the rest of what is asked: an answer lets that, and nothing else that is asked for there.
+std::string exactly(std::string place, Json rest) {
+    if (rest.is_object()) rest.erase("asks"), rest.erase("for");
+    return std::format("{}/{}", std::move(place), luban::sha256::hex(rest.dump(-1, ' ', false, Json::error_handler_t::replace)).substr(0, 32));
+}
+
+// A word as whoever answers a question reads it: between quotes where it is not plain, with nothing in it that moves
+// what stands beside it.
+std::string word_of(std::string_view word) {
+    if (!word.empty() && word.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=@%+,~") == word.npos) return std::string{word};
+    return Json(word).dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+// What is said of an agent that is made or changed, all of it.
+std::string words_of(const Json& with) {
+    std::string out;
+    const auto  add = [&](std::string text) { out += (out.empty() ? "" : ", ") + std::move(text); };
+    if (const auto it = with.find("program"); it != with.end() && it->is_array())
+        add("its program " + (*it | std::views::transform([](const Json& one) { return one.is_string() ? word_of(one.get_ref<const std::string&>()) : one.dump(); }) | std::views::join_with(std::string_view{" "}) | std::ranges::to<std::string>()));
+    for (const auto* name : {"in", "when", "tick", "purpose"})
+        if (const auto it = with.find(name); it != with.end()) add(std::format("{} {}", name, it->is_string() ? word_of(it->get_ref<const std::string&>()) : it->dump()));
+    return out;
+}
+
+// A question is answered by who has read it: one that is longer is not asked.
+constexpr std::size_t kRead = 4000;
+
+// Whether somebody is that agent, or was started by it, however far above them.
+bool is_or_acts_for(const Asker& who, std::string_view name) {
+    const auto is = [&](const openas::Actor& one) { return one.kind == openas::Kind::agent && one.name == name; };
+    return is(who.who) || std::ranges::any_of(who.who.via, [&](const std::string& above) { const auto one = openas::parse(above); return one && is(*one); });
+}
+
 }  // namespace
 
 struct Agents::All {
@@ -81,6 +115,7 @@ struct Agents::All {
     Answer skill(std::string_view asked, const Json& with, const Asker& who);
     Answer define(std::string_view asked, const std::string& name, const Json& with, const Asker& who);
     Answer self(std::string_view asked, const std::string& name, const Json& with, const Asker& who);
+    Answer bring(const std::string& from, const std::string& as, const Asker& who);
     Answer tell(const std::string& name, const std::string& text, const Asker& who);
 
     // An agent whose system it is answers for it, but where it is not there: a person puts it there.
@@ -111,12 +146,12 @@ Answer Agents::All::mine(const Asker& who) {
 Answer Agents::All::memory(std::string_view asked, Json with, const Asker& who) {
     // The owner may look into an agent's; an agent into its own and into what all share.
     const auto name   = who.agent();
-    const auto of     = with.value("agent", name);
-    const bool shared = with.value("shared", false) || of.empty();
+    const bool shared = with.value("shared", false) || with.value("agent", name).empty();
+    const auto of     = shared ? std::string{} : with.value("agent", name);
     if (!(asked == "recall" && shared))    // what all share is there for all
         if (const auto yes = system_.judge(who, {.verb = verb_of(asked), .place = shared ? std::string{at::memory} : std::format("{}/{}/memory", at::agents, of), .own = !shared && of == name,
                                                .named = shared ? "what all share" : std::format("agent {}", of), .what = std::format("{} {}", asked, shared ? "for all" : of)}); !yes) return std::unexpected(yes.error());
-    with["who"]    = shared && !with.contains("agent") && asked != "recall" ? std::string{} : of;
+    with["who"]    = of;
     with["by"]     = openas::short_form(who.who);
     with["owners"] = who.owns;
     if (asked == "useful") with["id"] = with.value("id", 0u), with["helped"] = with.value("helped", true);
@@ -139,11 +174,14 @@ Answer Agents::All::skill(std::string_view asked, const Json& with, const Asker&
     const auto does  = verb_of(asked);
     // To give it to all, and to let it run by itself, is not one's own to say of one's own either.
     const bool own   = asked == "skill-run" || (asked != "skill-share" && asked != "skill-reflex" && !whose.empty() && whose == who.agent());
-    if (const auto yes = system_.judge(who, {.verb = does, .place = asked == "skill-share" ? place_of_skill({}, name) : place_of_skill(whose, name), .own = own, .named = called,
+    // What is let is this one, as it is now.
+    const auto content = asked == "skill-share" || asked == "skill-reflex" ? skills.content(whose, name) : std::string{};
+    const auto place   = place_of_skill(asked == "skill-share" ? std::string{} : whose, name);
+    if (const auto yes = system_.judge(who, {.verb = does, .place = own ? place : exactly(place, {{"content", content}, {"with", with}}), .own = own, .named = called,
                                              .what = std::format("{} the skill {}", after_dot(does), name)}); !yes) return std::unexpected(yes.error());
     if (asked == "skill-new") return skills.make(whose, name, with);
     if (asked == "skill-check") return skills.check(whose, name, with, who.run);
-    if (asked == "skill-share") return skills.share(whose, name, with.value("replace", false));
+    if (asked == "skill-share") return skills.share(whose, name, with.value("replace", false), content);
     if (asked == "skill-remove") return skills.remove(whose, name);
     if (asked == "skill-reflex") return skills.reflex(whose, name, with.value("on", true));
     // What it does it does as whoever runs it: they start it themselves.
@@ -152,16 +190,20 @@ Answer Agents::All::skill(std::string_view asked, const Json& with, const Asker&
 
 // Which program an agent is, where that runs and whether it is always there says what the system starts for it, with what
 // a person has: whoever says so from within a run starts something beside that, and is judged for it.
-bool starts_beside(const Json& with, const Asker& who) { return who.run && std::ranges::any_of(std::array{"program", "in", "when"}, [&](const char* word) { return with.contains(word); }); }
+bool starts_beside(std::string_view asked, const Json& with, const Asker& who) {
+    return who.run && (asked == "agent-new" || asked == "agent-set" || asked == "agent-fork") && std::ranges::any_of(std::array{"program", "in", "when"}, [&](const char* word) { return with.contains(word); });
+}
 
 // An agent is made, said anew or removed.
 Answer Agents::All::define(std::string_view asked, const std::string& name, const Json& with, const Asker& who) {
     const auto called = std::format("agent {}", name);
-    // Who somebody is, is said by whoever is above them.
-    if (name == who.agent() && !who.owns) return refused(called, "does not change what it is itself: the owner does");
+    // Who somebody is, is said by whoever is above them, and by nobody they started.
+    if (is_or_acts_for(who, name) && !who.owns) return refused(called, "does not change what it is itself: the owner does");
     const auto does = asked == "agent-new" ? "make" : asked == "agent-set" ? "change" : "remove";
-    if (const auto yes = system_.judge(who, {.verb = starts_beside(with, who) ? "run.beside" : verb_of(asked), .place = place_of(name), .own = asked == "agent-set" && starts_the_owner(name, who), .named = called,
-                                             .what = std::format("{} agent {}{}", does, name, with.size() < 2 ? "" : ": " + with.dump(-1, ' ', false, Json::error_handler_t::replace))}); !yes) return std::unexpected(yes.error());
+    const auto words = asked == "agent-remove" ? std::string{} : words_of(with);
+    if (words.size() > kRead) return refused(called, std::format("is said in more than {} bytes, which nobody reads before they answer", kRead));
+    if (const auto yes = system_.judge(who, {.verb = starts_beside(asked, with, who) ? "run.beside" : verb_of(asked), .place = asked == "agent-remove" ? place_of(name) : exactly(place_of(name), with),
+                                             .own = asked == "agent-set" && starts_the_owner(name, who), .named = called, .what = std::format("{} agent {}{}{}", does, name, words.empty() ? "" : ": ", words)}); !yes) return std::unexpected(yes.error());
     if (asked == "agent-new") return roster_.make(name, with, openas::format(who.who));
     if (asked == "agent-remove") return roster_.remove(name);
     const auto done = roster_.change(name, with);
@@ -184,21 +226,19 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
         if (!self->parent.empty()) out["parent"] = self->parent;
         return out;
     }
+    const auto to = with.value("to", std::string{}), as = with.value("as", std::string{});
+    if (asked == "agent-import") return bring(to, as, who);
     // One forks itself without a word of anybody's; whoever forks or gives another needs one.
-    const bool own = asked == "agent-fork" && name == who.agent();
-    const auto to  = with.value("to", std::string{}), as = with.value("as", std::string{});
-    const auto what = asked == "agent-fork" ? std::format("fork agent {} as {}", name, as) : asked == "agent-export" ? std::format("give the self of agent {} into {}", name, to) : std::format("bring the agent in {}", to);
-    const bool beside = starts_beside(with, who);
-    if (const auto yes = system_.judge(who, {.verb = beside ? "run.beside" : verb_of(asked), .place = place_of(name), .own = own && !beside, .named = called, .what = what}); !yes) return std::unexpected(yes.error());
+    const bool own    = asked == "agent-fork" && name == who.agent();
+    const bool beside = starts_beside(asked, with, who);
+    const auto more   = words_of(with);
+    if (more.size() > kRead) return refused(called, std::format("is said in more than {} bytes, which nobody reads before they answer", kRead));
+    if (const auto yes = system_.judge(who, {.verb = beside ? "run.beside" : verb_of(asked), .place = exactly(place_of(name), with), .own = own && !beside, .named = called,
+                                             .what = asked == "agent-fork" ? std::format("fork agent {} as {}{}{}", name, word_of(as), more.empty() ? "" : ": ", more) : std::format("give the self of agent {} into {}", name, word_of(to))}); !yes) return std::unexpected(yes.error());
     if (asked == "agent-export") {
         if (!is_agent(home_, name)) return refused(called, std::string{kNotThere});
         return selves_.give(name, to).transform([&] { return Json{{"to", to}}; });
     }
-    // The runs before that line are another system's.
-    if (asked == "agent-import")
-        return selves_.bring(to, by, as).and_then([&](const std::string& under) {
-            return selves_.add(under, Entry::Kind::fact, "brought", {{"by", by}}).and_then([&] { return roster_.one(under, {}); });
-        });
     // Its definition is its parent's unless something else is said.
     const auto parent = identity_of(home_, name);
     if (!parent) return std::unexpected(parent.error());
@@ -214,13 +254,34 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
     return roster_.one(as, {});
 }
 
+// One that was given is brought as it was read before anybody was asked about it. What does not read is said to whoever
+// may bring one.
+Answer Agents::All::bring(const std::string& from, const std::string& as, const Asker& who) {
+    const auto given = read_given(from);
+    const auto name  = as.empty() && given ? given->self.name() : as;
+    const auto its   = given && !given->program.empty() && name != kAdmin ? ", " + words_of({{"program", given->program}}) : std::string{};
+    if (const auto yes = system_.judge(who, {.verb = verb_of("agent-import"), .place = exactly(place_of(name), {{"from", from}, {"as", as}, {"is", given ? given->digest() : std::string{}}}), .own = false, .named = std::format("agent {}", name),
+                                             .what = std::format("bring agent {} from {}{}", word_of(name), word_of(from), its)}); !yes) return std::unexpected(yes.error());
+    if (!given) return std::unexpected(given.error());
+    const auto by  = openas::format(who.who);
+    const auto one = selves_.bring(*given, by, as);
+    if (!one) return std::unexpected(one.error());
+    // The runs before that line are another system's.
+    if (one->anew)
+        if (const auto said = selves_.add(one->name, Entry::Kind::fact, "brought", {{"by", by}}); !said) return std::unexpected(said.error());
+    auto out = roster_.one(one->name, {});
+    if (out) (*out)["anew"] = one->anew;
+    return out;
+}
+
 Answer Agents::All::tell(const std::string& name, const std::string& text, const Asker& who) {
     const auto called = std::format("agent {}", name);
     const auto at     = roster_.at_work(name);
     const bool named  = is_agent(home_, name);
     if (!at) return refused(called, named && system_.sees(who, place_of(name)) ? "is not at work" : std::string{kNotThere}, named ? std::format("luban run --as {}", name) : "luban agent");
-    if (const auto yes = system_.judge(who, {.verb = "agent.tell", .place = named ? place_of(name) : std::format("{}/{}", at::runs, at->id), .of = at->id, .named = called,
-                                             .what = std::format("say to agent {}: {}", name, line_of(text, 200))}); !yes) return std::unexpected(yes.error());
+    if (text.size() > kRead) return refused("what was said", std::format("is longer than {} bytes", kRead), "write it to a file, and say where that is");
+    if (const auto yes = system_.judge(who, {.verb = "agent.tell", .place = exactly(named ? place_of(name) : std::format("{}/{}", at::runs, at->id), {{"text", text}}), .of = at->id, .named = called,
+                                             .what = std::format("say to agent {}: {}", name, in_one_line(text))}); !yes) return std::unexpected(yes.error());
     return control_.say(*at, who, text).transform([&] { return Json{{"run", at->id}}; });
 }
 
@@ -241,8 +302,15 @@ Answer Agents::All::answer(std::string_view asked, const Json& with, const Asker
     if (asked == "agent-new" || asked == "agent-set" || asked == "agent-remove") return define(asked, name, with, who);
     if (asked.starts_with("agent-")) return self(asked, name, with, who);
     if (asked == "want") {
-        if (const auto yes = system_.judge(who, {.verb = who.run ? "run.beside" : "agent.admin", .place = place_of(name), .own = starts_the_owner(name, who), .named = std::format("agent {}", name), .what = std::format("start agent {}", name)}); !yes) return std::unexpected(yes.error());
-        return control_.want(name, with.value("variables", std::vector<std::string>{})).transform([](RunId run) { return Json{{"run", run}}; });
+        // As it is said now; and from within a run with the variables the system has, for one of them can be a program.
+        const auto is = identity_of(home_, name).value_or(std::nullopt);
+        Json       said = Json::object();
+        if (is && !is->program.empty()) said["program"] = is->program;
+        if (is && !is->in.empty()) said["in"] = is->in;
+        if (is && !is->description.empty()) said["said"] = is->description;
+        if (const auto yes = system_.judge(who, {.verb = who.run ? "run.beside" : "agent.admin", .place = who.run ? exactly(place_of(name), said) : place_of(name), .own = starts_the_owner(name, who),
+                                                 .named = std::format("agent {}", name), .what = std::format("start agent {}: {}", name, words_of(said))}); !yes) return std::unexpected(yes.error());
+        return control_.want(name, who.run ? std::vector<std::string>{} : with.value("variables", std::vector<std::string>{})).transform([](RunId run) { return Json{{"run", run}}; });
     }
     if (asked == "notify") return notices_.said(openas::short_form(who.who), with.value("text", std::string{})).transform([] { return Json::object(); });
     if (asked == "notices") return who.owns ? Answer{notices_.list(with.value("all", false), true)} : refused("the notices", "are for whoever's system this is");

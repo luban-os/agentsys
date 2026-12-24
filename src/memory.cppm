@@ -40,7 +40,9 @@ struct Book {
 Json to_json(const Lesson& lesson);
 Json to_json(const Case& one, std::int64_t now);
 Json to_json(const Book& book);
-Book read_book(const Json& json);
+// A book as `to_json` writes one, within its bounds; nothing where any of it does not read: a part of what was learnt is
+// never taken for all of it.
+std::optional<Book> read_book(const Json& json);
 // The text of a `memory.json`, and the book in it; nothing where it does not read, and such a file is never written over.
 std::optional<Book> parse_book(std::string_view text);
 std::string         written(const Book& book);
@@ -241,9 +243,9 @@ Json to_json(const Book& b) {
     return out;
 }
 
-Book read_book(const Json& json) {
+std::optional<Book> read_book(const Json& json) {
+    if (!json.is_object()) return std::nullopt;
     Book out;
-    if (!json.is_object()) return out;
     try {
         out.last = json.value("last", 0u);
         for (const auto& l : json.value("lessons", Json::array()))
@@ -254,16 +256,14 @@ Book read_book(const Json& json) {
             out.cases.push_back({c.value("id", 0u), c.value("print", std::string{}), c.value("what", std::string{}), c.value("did", std::vector<std::string>{}),
                                  c.value("began", std::int64_t{0}), c.value("done", std::int64_t{0}), c.value("again", false), c.value("judged", false)});
     } catch (const Json::exception&) {
-        // What reads is kept: it is what was learnt, and no order.
+        return std::nullopt;
     }
     if (out.lessons.size() > kLessons) out.lessons.erase(out.lessons.begin(), out.lessons.end() - static_cast<std::ptrdiff_t>(kLessons));
     return out;
 }
 
 std::optional<Book> parse_book(std::string_view text) {
-    const auto json = Json::parse(text, nullptr, false);
-    if (!json.is_object()) return std::nullopt;
-    return read_book(json);
+    return read_book(read_json(text));
 }
 
 std::string written(const Book& book) { return to_json(book).dump(-1, ' ', false, Json::error_handler_t::replace); }

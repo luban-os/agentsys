@@ -23,11 +23,15 @@ public:
     void                     did(const std::string& agent, const std::string& what);
     // It has nothing in hand again: whether what it did is worth a lesson.
     bool                     rested(const std::string& agent);
+    // Of all runs there are and were: a skill that an agent ran and that failed did not solve what it was run for.
+    void                     saw(std::span<const Run> runs);
 
 private:
     void hear_how_it_went(const std::string& agent);
 
-    Selves& selves_;
+    Selves&         selves_;
+    std::int64_t    since_ { now() };    // what ended before was seen by the one before this
+    std::set<RunId> seen_;
 };
 
 }  // namespace luban::agentsys
@@ -35,6 +39,7 @@ private:
 module :private;
 
 import luban.agentsys.memory;
+import openas;
 
 namespace luban::agentsys {
 
@@ -49,7 +54,7 @@ std::vector<std::string> Experience::known(const std::string& agent, RunId run, 
         const auto before = said->value("before", std::string{});
         out.push_back(before.empty() ? std::format("nothing of {}, it is new", which) : std::format("{} ({})", before, which));
         if (const auto skill = skills.by_itself(agent, which)) {
-            did(agent, std::format("skill.run {}", place_of_skill(skill->agent, skill->skill.name)));
+            did(agent, std::format("{}{}", kRanSkill, place_of_skill(skill->agent, skill->skill.name)));
             const auto started = selves_.system().run_skill(skill->at / "run", selves_.home().work(agent), run);
             out.push_back(started ? std::format("skill {} runs for it by itself, in run {}", skill->skill.name, *started) : std::format("skill {} was to run for it by itself and did not start: {}", skill->skill.name, text_of(started.error())));
         } else if (auto line = skills.line_for(agent, which); !line.empty()) {
@@ -65,6 +70,16 @@ bool Experience::rested(const std::string& agent) {
     const auto said = books.ask("rested", {{"who", agent}});
     hear_how_it_went(agent);
     return said && said->value("fresh", false);
+}
+
+void Experience::saw(std::span<const Run> runs) {
+    for (const auto& r : runs) {
+        if (r.active || r.ended < since_ || !r.status || *r.status == 0) continue;
+        // `agent:dev` is who asked for it last.
+        const auto by = r.who.via.empty() ? std::nullopt : openas::parse(r.who.via.back());
+        if (!by || by->kind != openas::Kind::agent || !seen_.insert(r.id).second) continue;
+        if (const auto place = skills.place_of(by->name, r.path); !place.empty()) did(by->name, std::format("{}{}{}", kRanSkill, place, kFailed));
+    }
 }
 
 void Experience::hear_how_it_went(const std::string& agent) {
