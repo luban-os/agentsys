@@ -17,7 +17,7 @@ public:
     Books    books;
     Practice skills;
 
-    // Of what an agent in this run is told: what is known from before, in a line for each that is known; a skill the owner
+    // Of what an agent in this run is told: what is known from before, in a line for each that is known; a skill that was
     // let run by itself for it is started.
     std::vector<std::string> known(const std::string& agent, RunId run, std::span<const Event> events);
     void                     did(const std::string& agent, const std::string& what);

@@ -41,7 +41,7 @@ enum class Standing : std::uint8_t {
     draft,      // nothing has proved it
     tried,      // its check passed
     trusted,    // and it solved what it was used for, often enough in a row
-    reflex      // and the owner lets it run by itself when its problem comes
+    reflex      // and it was let run by itself when its problem comes
 };
 std::string_view standing_name(Standing standing);
 
@@ -57,13 +57,14 @@ struct Track {
 // The track of that content: what is told of another content is not told of this one.
 Track of_content(Track track, std::string_view content);
 // A check that passes makes a draft tried. Uses that solved, so many in a row, make a tried one trusted. A check or a
-// use that fails takes one level: who was a reflex is one again by the owner's word alone.
+// use that fails takes one level: one that was a reflex is one again only by being let anew.
 Track checked(Track track, bool passed);
 Track used(Track track, bool solved, std::int64_t now);
-// The owner's word, and taking it back. It is said of a trusted skill that has a program and names a problem.
+// Letting it run by itself, and taking that back; whoever may says it, of a trusted skill that has a program and names a
+// problem.
 std::expected<Track, Problems> as_reflex(const Skill& skill, Track track);
 Track                          no_reflex(Track track);
-// What the system's copy of an agent's own skill begins with: the owner's word was for the agent's, not for all.
+// What the system's copy of an agent's own skill begins with: what was let was the agent's, not everybody's.
 Track handed_on(Track track);
 
 // ── which fits ───────────────────────────────────────────────────────

@@ -98,6 +98,15 @@ E2E Agents__WhateverHasAConsequenceIsJudged{"Agents.WhateverHasAConsequenceIsJud
         expect(!answer && eq(judged.size(), before + 1) && eq(answer.error().front().where, "question 1")) << asked << (answer ? "" : text_of(answer.error()));
     }
     expect(eq(judged[4], std::pair{std::string{"dev agent.fork agents/dev"}, true}) && eq(judged[5].second, false) && eq(judged[8], std::pair{std::string{"dev memory.remember agents/dev/memory"}, true}));
+    // Which program one is, and where, decides what is started beside whoever says it; a person says it as they like.
+    const auto last = [&](std::string_view asked, Json with, const Asker& who) {
+        static_cast<void>(t.ask(asked, std::move(with), who));
+        return judged.back().first;
+    };
+    const auto admin = agent("admin", 4);
+    expect(eq(last("agent-set", {{"name", "dev"}, {"in", "direct"}}, admin), "admin run.beside agents/dev") && eq(last("agent-set", {{"name", "dev"}, {"purpose", "x"}}, admin), "admin agent.set agents/dev"));
+    expect(eq(last("agent-new", {{"name", "x"}, {"program", {"sh"}}}, admin), "admin run.beside agents/x") && eq(last("want", {{"name", "dev"}}, admin), "admin run.beside agents/dev"));
+    expect(eq(last("agent-set", {{"name", "dev"}, {"in", "direct"}}, person()), " agent.set agents/dev"));
     // What it is itself is not its to change, whoever would let it.
     t.system.judging = [](const Asker&, const Would&) -> Result<void> { return {}; };
     expect(t.ask("agent-set", {{"name", "dev"}, {"purpose", "to rule"}}, dev).error().front().what.contains("the owner does"));
