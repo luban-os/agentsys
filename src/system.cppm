@@ -77,6 +77,7 @@ struct Start {
     std::string              otherwise;                   // what holds where that says nothing: no person's word (TOML)
     std::string              work;
     std::vector<std::string> variables;                   // `NAME=value`; none: those the system has
+    std::vector<std::string> again {};                    // all of `arguments` where it goes on with what it did before; none: it cannot be told to
 };
 
 enum class Weight : std::uint8_t {

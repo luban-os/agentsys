@@ -500,7 +500,7 @@ Answer Agents::All::answer(std::string_view asked, const Json& with, const Asker
     if (asked == "as") {
         if (!system_.sees(who, place_of(name))) return refused(std::format("agent {}", name), std::string{kNotThere});
         return embodied(home_, system_, name, with.value("program", std::vector<std::string>{})).transform([&](const Start& s) {
-            return Json{{"arguments", s.arguments}, {"file", std::format("agents/{}/agent.toml", name)}, {"description", s.description}, {"otherwise", s.otherwise}};
+            return Json{{"arguments", s.arguments}, {"again", s.again}, {"file", std::format("agents/{}/agent.toml", name)}, {"description", s.description}, {"otherwise", s.otherwise}};
         });
     }
     if (asked == "agent-tell") {
