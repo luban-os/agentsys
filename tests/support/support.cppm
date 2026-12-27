@@ -98,7 +98,7 @@ public:
     std::string without_secrets(std::string_view text) override { return hiding(text); }
 
     // Keys as a system keeps them, by the name they are of: the current one, and the next.
-    Result<std::string> new_subject(openself::Subject subject, const Json& more) override {
+    Result<std::string> new_subject(openself::Subject subject, std::string_view, const Json& more) override {
         const std::scoped_lock held{lock_};
         if (!keeps_keys) return refused("keys", "are not kept here");
         const auto first = key(), next = key();
@@ -122,6 +122,10 @@ public:
         const std::scoped_lock held{lock_};
         const auto it = keys_.find(subject);
         return it == keys_.end() ? std::nullopt : oself::signed_by(std::move(what), oself::signer(it->second.first));
+    }
+    void forget_subject(std::string_view subject) override {
+        const std::scoped_lock held{lock_};
+        if (const auto it = keys_.find(subject); it != keys_.end()) keys_.erase(it);
     }
 
 private:

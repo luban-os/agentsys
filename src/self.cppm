@@ -199,7 +199,7 @@ Result<Stored> with_a_name(System& system, const fs::path& directory, Stored sto
     auto line = *kept ? oself::KeyLine::read(**kept) : oself::Result<oself::KeyLine>{std::unexpected(oself::Fault::malformed)};
     if (!line) {
         more["was"] = {{"number", stored.self.number}, {"tip", stored.self.tip}};
-        const auto made = system.new_subject(openself::Subject::agent, more);
+        const auto made = system.new_subject(openself::Subject::agent, stored.self.name(), more);
         if (!made) return stored;
         line = oself::KeyLine::read(*made);
         if (!line) return refused("the keys of an agent", "do not read as the system gave them");

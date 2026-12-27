@@ -581,7 +581,8 @@ E2E Agents__TheyAgreeWithOthersByWhatTheySay{"Agents.TheyAgreeWithOthersByWhatTh
     expect(eq(alone.ask("matters", {}, person()).error().front().what, "has no network of agents"));
 
     std::vector<std::pair<std::string, bool>> judged;
-    t.system.judging = [&](const Asker&, const Would& would) -> Result<void> { return judged.emplace_back(would.verb, would.own), would.own ? Result<void>{} : Result<void>{refused("question 1", "waits")}; };
+    bool                                      within = false;    // of the last
+    t.system.judging = [&](const Asker&, const Would& would) -> Result<void> { return within = would.within, judged.emplace_back(would.verb, would.own), would.own ? Result<void>{} : Result<void>{refused("question 1", "waits")}; };
     // Somebody nobody here has to do with: that is asked. By the word this agent has for them, it is known; to ask something of
     // them binds, and is asked still.
     expect(!t.ask("matter-say", {{"kind", "say"}, {"to", {ada}}, {"body", {{"text", "hello"}}}}, dev));
@@ -592,12 +593,14 @@ E2E Agents__TheyAgreeWithOthersByWhatTheySay{"Agents.TheyAgreeWithOthersByWhatTh
     const Json asks {{"kind", "propose"}, {"to", {"ada"}}, {"body", {{"what", "fix it"}, {"class", {"code", "fix"}}}}};
     expect(!t.ask("matter-say", asks, dev) && eq(judged.back(), std::pair{std::string{"matter.propose"}, false}));
     t.said("matter-say", {{"kind", "propose"}, {"to", {"ops"}}, {"body", {{"what", "x"}}}}, dev);    // one of this system
+    expect(!within && t.agents.related(ada) && !t.agents.related(std::string(64, 'b')));
     // What was kept lets it go further by itself; how far, its owner says.
-    net.matters_[matter] = {{"with", ada}, {"about", "code.fix"}, {"effect", "reversible"}};
+    net.matters_["1111"] = {{"matter", matter}, {"with", ada}, {"about", "code.fix"}, {"effect", "reversible"}};
     net.knows[ada]       = {{"answers", "x"}};
-    t.said("matter-say", {{"kind", "close"}, {"in", matter}, {"body", {{"outcome", "accepted"}}}}, dev);
+    t.said("matter-say", {{"kind", "close"}, {"in", "1111"}, {"body", {{"outcome", "accepted"}}}}, dev);
+    expect(within && eq(net.said.back().second["in"], matter)) << "by how its name begins: it is said of the whole one";
     const auto known = t.said("relations", {{"whom", "ada"}}, dev);
-    expect(eq(known["dealings"].size(), 1uz) && eq(known["allowances"][0]["times"], 1) && eq(known["known"]["answers"], "x")) << known.dump();
+    expect(eq(known["dealings"].size(), 1uz) && eq(known["dealings"][0]["matter"], matter) && eq(known["allowances"][0]["times"], 1) && eq(known["known"]["answers"], "x")) << known.dump();
     expect(!t.ask("matter-say", asks, dev).has_value()) << "it was used up by the one that let it";
     expect(!t.ask("relation-set", {{"whom", "ada"}, {"about", "code"}, {"times", 9}}, dev)) << "more than its owner lets";
     t.said("relation-set", {{"whom", "ada"}, {"about", "code.fix"}, {"times", 5}}, dev);
@@ -614,6 +617,7 @@ E2E Agents__TheyAgreeWithOthersByWhatTheySay{"Agents.TheyAgreeWithOthersByWhatTh
     expect(eq(t.system.told[1].kind, "stranger") && t.system.told[1].weight == Weight::later && eq(t.system.told[2].kind, "message"));
     // A work that is public stays so, and is asked; a note of one is its own.
     t.said("work-did", {{"what", "x"}, {"hidden", true}}, dev);
+    expect(eq(judged.back(), std::pair{std::string{"work.note"}, true}));
     expect(!t.ask("work-did", {{"what", "x"}}, dev) && !t.ask("work-attest", {{"work", matter}, {"says", "seen"}}, dev) && eq(net.done.size(), 1uz));
     // Its keys are not its own to change.
     expect(!t.ask("agent-rekey", {{"name", "dev"}}, dev));

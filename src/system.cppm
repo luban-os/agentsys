@@ -28,6 +28,7 @@ struct Would {
     std::string_view verb;             // `agent.new`
     std::string      place;            // `agents/dev`; beneath that, as a digest, what else was asked: an answer lets just that
     bool             own { false };    // it is their own
+    bool             within { false };    // it is within what this one allows whoever it is with, which somebody said or which was earned
     As               of {};            // it is about this run, which may be theirs
     std::string      named;            // what they call it, where they are told that it is not there
     std::string      what;             // all that would be done, for whoever answers a question about it: how long one may be
@@ -145,11 +146,13 @@ public:
     virtual std::string without_secrets(std::string_view text) = 0;
 
     // The keys of the agents are the system's to keep, and nobody else has them (openself 2). A new subject, whose inception says
-    // `more`: its key line. Its next key: the key line with that. What a subject says, signed by its current key; nothing
-    // where its keys are not here.
-    virtual Result<std::string>             new_subject(openself::Subject subject, const Json& more) = 0;
+    // `more`, by what it is called here: its key line. Its next key: the key line with that. What a subject says, signed by its
+    // current key; nothing where its keys are not here.
+    virtual Result<std::string>             new_subject(openself::Subject subject, std::string_view called, const Json& more) = 0;
     virtual Result<std::string>             next_key(std::string_view keys, std::span<const std::string> holds) = 0;
     virtual std::optional<oself::Statement> sign(std::string_view subject, oself::Statement what) = 0;
+    // Its agent was removed: nothing is said by it any more.
+    virtual void                            forget_subject(std::string_view) {}
 };
 
 }  // namespace luban::agentsys

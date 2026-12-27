@@ -30,6 +30,8 @@ public:
     void look(bool news);
     // Whether there is an agent that is always there: this is to go on then.
     bool stays() const;
+    // Whether one of the agents, or the owner, has to do with that subject.
+    bool related(std::string_view subject);
 
 private:
     struct All;
@@ -61,7 +63,7 @@ struct Ask {
 constexpr Ask kAsks[] = {
     {"mine", {}}, {"as", {}}, {"agents", {}}, {"agent-new", "agent.new"}, {"agent-set", "agent.set"}, {"agent-remove", "agent.remove"}, {"agent-tell", "agent.tell"},
     {"agent-fork", "agent.fork"}, {"agent-export", "agent.export"}, {"agent-import", "agent.import"}, {"agent-history", {}},
-    {"agent-keys", {}}, {"agent-rekey", "agent.rekey"}, {"relations", {}}, {"relation-set", "relation.set"}, {"relation-forget", "relation.set"},
+    {"agent-keys", {}}, {"agent-rekey", "agent.rekey"}, {"relations", {}}, {"relation-set", "relation.set"}, {"relation-forget", "relation.forget"},
     {"matters", {}}, {"matter-say", {}}, {"tasks", {}}, {"works", {}}, {"work-did", "work.publish"}, {"work-attest", "work.attest"},
     {"want", "agent.admin"}, {"notify", {}}, {"notices", {}}, {"sessions", {}},
     {"recall", "memory.recall"}, {"cases", "memory.recall"}, {"remember", "memory.remember"}, {"useful", "memory.remember"}, {"forget", "memory.forget"},
@@ -73,6 +75,8 @@ std::string_view verb_of(std::string_view asked) {
     const auto one = std::ranges::find(kAsks, asked, &Ask::asked);
     return one == std::end(kAsks) ? std::string_view{} : one->verb;
 }
+
+constexpr auto kKnown = std::chrono::seconds{10};
 
 std::string_view after_dot(std::string_view verb) { return verb.substr(verb.find('.') + 1); }
 
@@ -154,7 +158,21 @@ struct Agents::All {
         const auto known = relations_.one(name, word);
         if (!known) return std::unexpected(known.error());
         if (*known) return (*known)->name;
-        return refused(word, "is nobody that is known by this word", "the name of the subject, 64 digits; luban agent relation gives one a word");
+        return refused(word, "is nobody that is known by this word", "the name of the subject, 64 digits; luban relation set gives them a word");
+    }
+    // Asked for whoever writes from outside, as often as they like: all are looked at once in a while.
+    bool related(std::string_view subject) {
+        const std::scoped_lock held{relating_};
+        if (std::chrono::steady_clock::now() >= known_until_) {
+            known_.clear();
+            const auto add = [&](std::string_view name) {
+                for (const auto& r : relations_.all(name).value_or(std::vector<Relation>{})) known_.insert(r.name);
+            };
+            add({});
+            for (const auto& name : agents_of(home_)) add(name);
+            known_until_ = std::chrono::steady_clock::now() + kKnown;
+        }
+        return known_.contains(subject);
     }
     std::uint32_t trusts(const std::string& name) { const auto is = identity_of(home_, name).value_or(std::nullopt); return is ? is->trusts : Identity{}.trusts; }
 
@@ -173,6 +191,9 @@ struct Agents::All {
     Experience experience_;
     Notices    notices_;
     Relations  relations_;
+    std::mutex                            relating_;
+    std::set<std::string, std::less<>>    known_;    // those any of them has to do with, and until when that is taken for so
+    std::chrono::steady_clock::time_point known_until_ {};
     Control    control_;
 };
 
@@ -416,7 +437,8 @@ Answer Agents::All::others(std::string_view asked, const std::string& name, cons
     // What is public stays public; what is told of another's work is told to everybody.
     const auto what = asked == "work-did" ? std::format("{} a work of {}: {}", with.value("hidden", false) ? "note" : "publish", called, word_of(with.dump(-1, ' ', false, Json::error_handler_t::replace)))
                                           : std::format("say of the work {} that it was {}", with.value("work", std::string{}), word_of(with.value("says", std::string{})));
-    if (const auto yes = system_.judge(who, {.verb = verb_of(asked), .place = exactly(place_of(name), with), .own = own && with.value("hidden", false), .named = called, .what = what}); !yes) return std::unexpected(yes.error());
+    const bool hidden = with.value("hidden", false);
+    if (const auto yes = system_.judge(who, {.verb = hidden ? "work.note" : verb_of(asked), .place = exactly(place_of(name), with), .own = own && hidden, .named = called, .what = what}); !yes) return std::unexpected(yes.error());
     return asked == "work-did" ? network_->did(subject, with) : network_->attest(subject, with);
 }
 
@@ -429,7 +451,7 @@ Answer Agents::All::agree(const std::string& name, const Json& with, const Asker
     const auto called = name.empty() ? std::string{"the owner"} : std::format("agent {}", name);
     const auto subject = subject_of(name);
     std::vector<std::string> to;
-    std::string              about;
+    std::string              about, in = digest;
     auto                     effect = openas::Effect::reversible;
     if (digest.empty()) {
         for (const auto& word : with.value("to", std::vector<std::string>{})) {
@@ -443,6 +465,7 @@ Answer Agents::All::agree(const std::string& name, const Json& with, const Asker
     } else {
         const auto matter = network_->matters(subject, digest);
         if (!matter) return std::unexpected(matter.error());
+        in = matter->value("matter", digest);    // whole, where its beginning was said
         if (const auto other = matter->value("with", std::string{}); !other.empty()) to.push_back(other);
         about  = matter->value("about", std::string{});
         effect = openas::read_effect(matter->value("effect", std::string{"reversible"}));
@@ -453,19 +476,20 @@ Answer Agents::All::agree(const std::string& name, const Json& with, const Asker
         const auto r = relations_.one(name, one).value_or(std::nullopt);
         return r && (!binds || within(*r, about, effect, now()));
     });
-    if (const auto yes = system_.judge(who, {.verb = std::format("matter.{}", kind), .place = exactly(place_of(name), with), .own = name == who.agent() && (here || within_all), .named = called,
+    if (const auto yes = system_.judge(who, {.verb = std::format("matter.{}", kind), .place = exactly(place_of(name), with), .own = name == who.agent() && (here || within_all), .within = name == who.agent() && within_all, .named = called,
                                              .what = std::format("say `{}` for {} to {}{}: {}", kind, called, to.empty() ? std::string{"everybody"} : to | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>(),
-                                                                 digest.empty() ? std::string{} : std::format(" in {}", digest.substr(0, 12)), word_of(with.value("body", Json::object()).dump(-1, ' ', false, Json::error_handler_t::replace)))}); !yes)
+                                                                 in.empty() ? std::string{} : std::format(" in {}", in.substr(0, 12)), word_of(with.value("body", Json::object()).dump(-1, ' ', false, Json::error_handler_t::replace)))}); !yes)
         return std::unexpected(yes.error());
     auto what  = with;
-    what["to"] = digest.empty() ? to : std::vector<std::string>{};
+    what["to"] = in.empty() ? to : std::vector<std::string>{};
+    what["in"] = in;
     auto said  = network_->say(subject, what);
     // The giver says how it went: what follows from it for the other is noted by this one.
     if (said && kind == "close" && !to.empty()) {
         const auto outcome = with.value("body", Json::object()).value("outcome", std::string{});
         const auto how     = outcome == "accepted" ? How::kept : outcome == "failed" ? How::failed : How::disputed;
         const auto known   = network_->known(to.front());
-        if (const auto noted = relations_.dealt(name, to.front(), {.matter = digest, .about = about, .effect = effect, .how = how, .when = now()}, known ? known->value("answers", std::string{}) : std::string{}, trusts(name)); !noted)
+        if (const auto noted = relations_.dealt(name, to.front(), {.matter = in, .about = about, .effect = effect, .how = how, .when = now()}, known ? known->value("answers", std::string{}) : std::string{}, trusts(name)); !noted)
             (*said)["notes"] = to_json(noted.error());
     }
     return said;
@@ -563,5 +587,6 @@ void Agents::acted(const std::string& agent, const std::string& what, openas::Ef
 
 void Agents::look(bool news) { all_->control_.look(news); }
 bool Agents::stays() const { return all_->control_.stays(); }
+bool Agents::related(std::string_view subject) { return all_->related(subject); }
 
 }  // namespace luban::agentsys
