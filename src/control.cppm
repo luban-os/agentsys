@@ -102,7 +102,7 @@ private:
     std::map<std::string, std::size_t> latest_;          // the last of each agent, in these
     std::vector<Event>             heard_;               // what happened last, up to `last_`, the oldest first
     std::uint64_t                  last_ { 0 };
-    Clock::time_point              looked_ {}, read_ {}, listened_ {};
+    std::optional<Clock::time_point> looked_, read_, listened_;    // none: not yet, and no time is before all where a computer was just switched on
     bool                           stale_ { true };      // the runs are others by now
     bool                           stays_ { true };
 };
@@ -177,7 +177,7 @@ void Control::begins(Kept& k, RunId run, std::optional<std::uint64_t> told) {
 void Control::changed(const std::string& name) {
     const std::scoped_lock held{lock_};
     stale_ = true;
-    read_  = {};
+    read_.reset();
     const auto it = kept_.find(name);
     if (it == kept_.end()) return;
     it->second.why.clear();
@@ -300,7 +300,7 @@ void Control::look(bool news) {
     std::vector<Due> due;
     {
         const std::scoped_lock held{lock_};
-        const auto past = [](Clock::time_point since) { return Clock::now() - since > kAgain; };
+        const auto past = [](const std::optional<Clock::time_point>& since) { return !since || Clock::now() - *since > kAgain; };
         if (past(read_)) define();
         if (news || past(listened_)) hear();
         const bool gone = std::ranges::any_of(kept_ | std::views::values, [](const Kept& k) { return k.terminal && k.terminal->ended(); });
