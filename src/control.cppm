@@ -36,7 +36,7 @@ public:
     std::string why_not(const std::string& name);
     // What an agent did about what it was told of is remembered with that.
     void did(const std::string& name, const std::string& what);
-    // Writes a line at the terminal of an agent that is at work, with whose it is.
+    // Writes a line at the terminal of an agent that is at work, with whose it is; one that sleeps is woken for it.
     Result<void> say(const Run& at, const Asker& who, std::string_view text);
 
 private:
@@ -50,6 +50,7 @@ private:
         bool                           in_hand { false };               // it was told something, and may be at it
         bool                           waits { true };                  // there may be something it was not told yet
         bool                           woken { false };                 // it was not there, and is to hear why it is
+        std::vector<std::string>       lines {};                       // that were said to it while it slept
         bool                           called { false };                // something happened that wakes it
         bool                           comes { false };                 // it is being started or woken now
         bool                           spent { false };                 // it was woken as often as it may be
@@ -170,7 +171,7 @@ Result<RunId> Control::start(const Identity& agent, bool goes_on, const std::vec
 
 void Control::begins(Kept& k, RunId run, std::optional<std::uint64_t> told) {
     const auto up_to = told ? *told : system_.events(last_, {}).last;
-    k = {.run = run, .since = Clock::now(), .wrote = Clock::now(), .quiet = Clock::now(), .told = up_to, .heard = up_to, .failed = std::move(k.failed), .variables = std::move(k.variables)};
+    k = {.run = run, .since = Clock::now(), .wrote = Clock::now(), .quiet = Clock::now(), .told = up_to, .heard = up_to, .lines = std::move(k.lines), .failed = std::move(k.failed), .variables = std::move(k.variables)};
 }
 
 void Control::changed(const std::string& name) {
@@ -227,6 +228,13 @@ void Control::did(const std::string& name, const std::string& what) {
 Result<void> Control::say(const Run& at, const Asker& who, std::string_view text) {
     const auto called = std::format("run {}", at.id);
     if (text.empty()) return refused("nothing", "was said");
+    if (at.asleep) {
+        const std::scoped_lock held{lock_};
+        if (at.beside || !defined_.contains(at.who.name)) return refused(called, "sleeps", std::format("luban wake {}", at.id));
+        kept_[at.who.name].lines.push_back(told_by(openas::short_form(who.who), text));
+        stays_ = true;
+        return {};
+    }
     if (!at.terminal) return refused(called, "has no terminal that can be written to: it is at that of whoever started it", "luban run --detach");
     if (system_.attended(at.id)) return refused(called, "has a person at its terminal, who would be interrupted");
     auto line = told_by(openas::short_form(who.who), text);
@@ -301,7 +309,7 @@ void Control::look(bool news) {
             if (!see()) return;    // who is there is not known: nobody is started, and nothing is said of anybody
         stays_ = false;
         for (const auto& [name, defined] : defined_)
-            if (defined.is && (defined.is->always || defined.is->wakes.any() || defined.is->wakes.idle))
+            if (defined.is && (defined.is->always || defined.is->wakes.any() || defined.is->wakes.idle || (kept_.contains(name) && !kept_[name].lines.empty())))
                 if (auto one = attend_to(*defined.is, news)) kept_[name].comes = true, due.push_back(std::move(*one));
     }
     bring(due);
@@ -398,7 +406,9 @@ std::uint32_t Control::today(const std::string& name) {
 // Under the lock.
 bool Control::is_woken(const Identity& agent, Kept& k) {
     const auto at = Clock::now();
-    if (at < k.tries || (k.spent && at < k.asks)) return false;
+    if (at < k.tries) return false;
+    if (!k.lines.empty()) return true;    // somebody spoke to it, who may
+    if (k.spent && at < k.asks) return false;
     if (!k.called && k.heard < last_) {
         // As itself: what it may not know of does not wake it.
         const Asker who {.run = {}, .who = {.kind = openas::Kind::agent, .name = agent.name, .via = {}}, .owner = {}, .owns = false};
@@ -446,6 +456,11 @@ void Control::converse(const Identity& agent, Kept& k, bool news) {
         if (system_.attended(k.run)) k.wrote = Clock::now();
         else if (k.in_hand = false; experience_.rested(agent.name))
             return tell(k, "[luban] that was new. If something was learnt, keep it in a line: luban remember <what to do> --about <the problem's print>.");
+    }
+    if (idle && !k.lines.empty()) {
+        if (system_.attended(k.run)) return;
+        const auto lines = std::exchange(k.lines, {});
+        return tell(k, lines | std::views::join_with(' ') | std::ranges::to<std::string>());
     }
     // The manager is asked where there may be something to tell, and not each time.
     Moment is {.nothing_in_hand = idle, .alone = true, .tick = agent.tick, .quiet = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - k.quiet), .in_vain = k.in_vain};

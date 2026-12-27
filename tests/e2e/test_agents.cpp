@@ -513,6 +513,23 @@ E2E Agents__OneSleepsAndIsWokenByWhatWasSaid{"Agents.OneSleepsAndIsWokenByWhatWa
     expect(eq(again.history("dev"), (Words{"made", "began", "woke", "woke"})));
 }};
 
+// Whoever may speak to one that sleeps wakes it, whatever its definition says of that.
+E2E Agents__OneThatSleepsIsWokenForWhatIsSaidToIt{"Agents.OneThatSleepsIsWokenForWhatIsSaidToIt", tag{"agents"}, clause{"AGENTS-WAKE"}, [] {
+    There t;
+    auto  terminal = std::make_shared<Typed>();
+    t.system.terminals = [&](RunId) { return terminal; };
+    t.said("agent-new", {{"name", "dev"}, {"program", {"omp"}}});
+    t.system.there = {run_of(1, "dev")};
+    t.system.there[0].asleep = true;
+    t.system.news = {.last = 5, .events = {}};
+    t.agents.look(true);
+    t.system.waking = [&](RunId, const Start&) -> Result<void> { t.system.there[0].asleep = false; return {}; };
+    t.said("agent-tell", {{"name", "dev"}, {"text", "are you there"}});
+    t.said("agent-tell", {{"name", "dev"}, {"text", "and now"}});
+    expect(fatal(eventually([&] { t.agents.look(false); return terminal->text().contains("are you there") && terminal->text().contains("and now"); }, 20s))) << terminal->text();
+    expect(eq(t.system.woken.size(), 1uz));
+}};
+
 // So many as there are that sleep, they cost what their record costs: they are not asked about one by one, and what wakes them all
 // wakes them at once.
 E2E Agents__ManySleepAndAllAreWoken{"Agents.ManySleepAndAllAreWoken", tag{"agents"}, clause{"AGENTS-WAKE"}, [] {
