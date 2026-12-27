@@ -17,7 +17,7 @@ one interface, `System`, and a network of agents another, `Network`, which need 
 | Term | Definition |
 |---|---|
 | agent | a name and a directory `agents/<name>/` under the root (`home.cppm` draws the layout) |
-| identity | `agent.toml`: purpose, program, where it runs (`in`), whether it is always there (`when`), `tick`, what wakes it (`wake`, `limit`), when it sleeps (`idle`), how far it goes with others unasked (`trusts`) |
+| identity | `agent.toml`: purpose, program, where it runs (`in`), whether it is always there (`when`), `tick`, what wakes it (`wake`, `limit`), when it sleeps (`idle`), how far it goes with others unasked (`trusts`), which other system of its owner's can go on with it (`standby`, `lease`) |
 | self | number, origin, history, tip, and the name it signs by: what makes it the same agent ([self.md](self.md)) |
 | body | the program at a terminal that does its work; its `Manner` says how it is told who it is and goes on |
 | run | one execution, known to the system; it is an agent's because whoever started it said so (`Start::agent`) |

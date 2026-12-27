@@ -14,6 +14,14 @@ export import luban.agentsys.wake;
 
 export namespace luban::agentsys {
 
+// Another system of its owner's that is sent what the agent is after each step, and can go on with it where this one is lost. With a
+// `lease` the two agree beforehand: without a word from there for so long it acts here no more, and some time after that it does there.
+struct Standby {
+    std::string                         at;
+    std::optional<std::chrono::seconds> lease;
+    bool operator==(const Standby&) const = default;
+};
+
 struct Identity {
     std::string              name;
     std::string              purpose;           // what whoever made it wants of it
@@ -23,6 +31,7 @@ struct Identity {
     std::optional<std::chrono::seconds> tick;   // without an event for so long it looks around by itself; nothing: never
     Wakes                    wakes;             // what it is woken by, how often a day, and when it goes to sleep
     std::uint32_t            trusts { 8 };      // how often in a month it goes along with somebody unasked, at most (relations)
+    std::optional<Standby>   standby;           // who can go on with it, where somebody can
     std::string              in;                // the environment it is in, where one is named
     std::string              description;       // what else is said of its run, for the system to read
     std::string              otherwise;         // what is said of that here, where its file does not
@@ -36,7 +45,7 @@ std::string                     told_of(const Identity& identity);
 
 // What is said of an agent when it is made or changed; what is not said stays as a person wrote it.
 struct Said {
-    std::optional<std::string>              purpose, in, when, tick, limit, idle;
+    std::optional<std::string>              purpose, in, when, tick, limit, idle, standby, lease;    // the last two `none`: no more
     std::optional<std::vector<std::string>> program, wake;
 };
 Said                said_in(const Json& with);
@@ -79,7 +88,9 @@ constexpr std::string_view kToldAgent =
     "`luban remember`, and look with `luban recall` before you do something for the second time.";
 
 // Of an agent alone: the system reads the others.
-constexpr std::string_view kOwn[] = {"purpose", "program", "when", "tick", "told", "again", "sessions", "wake", "limit", "idle", "trusts"};
+constexpr std::string_view kOwn[] = {"purpose", "program", "when", "tick", "told", "again", "sessions", "wake", "limit", "idle", "trusts", "standby", "lease"};
+constexpr auto kShortest = std::chrono::minutes{1};    // of a lease: a letter may take that long
+constexpr std::string_view kNone = "none";
 
 // `8/month`.
 std::optional<std::uint32_t> read_trusts(std::string_view text) {
@@ -93,7 +104,7 @@ Result<Identity> read_one(std::string_view name, std::string_view toml) {
     Written  file {toml};
     Identity out {.name = std::string{name}, .purpose = file.word("purpose").value_or(""), .program = file.words("program").value_or(std::vector<std::string>{}),
                   .manner = {file.words("told").value_or(std::vector<std::string>{}), file.words("again").value_or(std::vector<std::string>{}), file.word("sessions").value_or("")},
-                  .always = false, .tick = std::nullopt, .wakes = {}, .in = file.word("in").value_or(""), .description = std::string{toml}, .otherwise = {}};
+                  .always = false, .tick = std::nullopt, .wakes = {}, .standby = std::nullopt, .in = file.word("in").value_or(""), .description = std::string{toml}, .otherwise = {}};
     constexpr std::string_view kWhen[] = {"asked", "always"};
     out.always = file.one_of("when", kWhen).value_or(0) == 1;
     if (file.has("tick") && !file.is("tick", "never")) out.tick = file.time("tick");
@@ -104,6 +115,12 @@ Result<Identity> read_one(std::string_view name, std::string_view toml) {
     if (const auto trusts = file.word("trusts")) {
         if (const auto n = read_trusts(*trusts)) out.trusts = *n;
         else file.say("trusts", std::format("`{}` is no measure: `8/month`", *trusts));
+    }
+    if (auto at = file.word("standby")) out.standby = Standby{std::move(*at), std::nullopt};
+    if (const auto lease = file.time("lease")) {
+        if (!out.standby) file.say("lease", "is of nobody: no `standby` is named, who would go on after it");
+        else if (*lease < kShortest) file.say("lease", std::format("is shorter than {} s", std::chrono::seconds{kShortest}.count()));
+        else out.standby->lease = *lease;
     }
     file.leave_the_rest();
     if (auto wrong = file.problems(); !wrong.empty()) return std::unexpected(std::move(wrong));
@@ -150,7 +167,7 @@ std::string told_of(const Identity& identity) {
 Said said_in(const Json& with) {
     const auto word = [&](const char* name) { return with.contains(name) ? std::optional{with[name].get<std::string>()} : std::nullopt; };
     const auto words = [&](const char* name) { return with.contains(name) ? std::optional{with[name].get<std::vector<std::string>>()} : std::nullopt; };
-    return {.purpose = word("purpose"), .in = word("in"), .when = word("when"), .tick = word("tick"), .limit = word("limit"), .idle = word("idle"), .program = words("program"), .wake = words("wake")};
+    return {.purpose = word("purpose"), .in = word("in"), .when = word("when"), .tick = word("tick"), .limit = word("limit"), .idle = word("idle"), .standby = word("standby"), .lease = word("lease"), .program = words("program"), .wake = words("wake")};
 }
 
 Result<std::string> with_said(std::string_view toml, const Said& said) {
@@ -163,6 +180,15 @@ Result<std::string> with_said(std::string_view toml, const Said& said) {
     };
     for (const auto& [name, value] : {std::pair{"purpose", &said.purpose}, {"in", &said.in}, {"when", &said.when}, {"tick", &said.tick}, {"limit", &said.limit}, {"idle", &said.idle}})
         if (*value) put(name, as_toml(std::string_view{**value}));
+    // Without a standby there is no lease.
+    const auto gone = [&](std::string_view name) {
+        if (auto less = without_word(text, name)) text = std::move(*less);
+        else reads = false;
+    };
+    if (said.standby && *said.standby == kNone) gone("standby"), gone("lease");
+    else if (said.standby) put("standby", as_toml(std::string_view{*said.standby}));
+    if (said.lease && *said.lease == kNone) gone("lease");
+    else if (said.lease) put("lease", as_toml(std::string_view{*said.lease}));
     if (said.program) put("program", as_toml(std::span<const std::string>{*said.program}));
     if (said.wake) put("wake", as_toml(std::span<const std::string>{*said.wake}));
     if (!reads) return refused("its definition", "does not read as TOML");
@@ -180,6 +206,8 @@ Json to_json(const Identity& one) {
         out["limit"] = one.wakes.most;
     }
     if (one.wakes.idle) out["idle"] = one.wakes.idle->count();
+    if (one.standby) out["standby"] = one.standby->at;
+    if (one.standby && one.standby->lease) out["lease"] = one.standby->lease->count();
     return out;
 }
 

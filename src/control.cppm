@@ -320,6 +320,11 @@ std::optional<Control::Due> Control::attend_to(const Identity& agent, bool news)
     auto&       k   = kept_[agent.name];
     const auto* r   = latest(agent.name);
     const auto  due = [&](bool woken) { return Due{agent, r ? std::optional{*r} : std::nullopt, woken, k.variables}; };
+    if (auto why = system_.kept_back(agent.name); !why.empty()) {
+        stays_ = stays_ || agent.standby.has_value();
+        k.why  = std::move(why);
+        return std::nullopt;
+    }
     if (r && r->active) {
         stays_ = true;
         if (k.run != r->id) begins(k, r->id, r->asleep ? std::optional{told_so_far(home_, agent.name).value_or(last_)} : std::nullopt);

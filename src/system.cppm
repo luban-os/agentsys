@@ -124,6 +124,8 @@ public:
     // started so. Refused where it could not go on, or somebody is at its terminal, or runs of its own go on.
     virtual Result<void>              sleep(RunId run) = 0;
     virtual Result<void>              wake(RunId run, const Start& as) = 0;
+    // Why an agent is not to act here now, as where another system went on with it; nothing: it may.
+    virtual std::string               kept_back(std::string_view) { return {}; }
     virtual bool                      attended(RunId run) = 0;                             // a person is at its terminal
     virtual std::shared_ptr<Terminal> terminal(RunId run) = 0;                             // nothing: it cannot be reached
     // A program of a skill, in the place of `as`; and one whose every change is thrown away, until it returned.

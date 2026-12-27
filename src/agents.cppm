@@ -553,6 +553,7 @@ Answer Agents::All::answer(std::string_view asked, const Json& with, const Asker
     }
     if (asked == "as") {
         if (!system_.sees(who, place_of(name))) return refused(std::format("agent {}", name), std::string{kNotThere});
+        if (const auto why = system_.kept_back(name); !why.empty()) return refused(std::format("agent {}", name), why);
         return embodied(home_, system_, name, with.value("program", std::vector<std::string>{})).transform([&](const Start& s) {
             return Json{{"arguments", s.arguments}, {"again", s.again}, {"file", std::format("agents/{}/agent.toml", name)}, {"description", s.description}, {"otherwise", s.otherwise}};
         });
