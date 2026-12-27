@@ -37,7 +37,7 @@ agents.look(news);                                                      // from 
 ## Build and test
 
 ```bash
-xlings install                          # the tools of .xlings.json
+xlings install                          # the tools of xlings.toml
 mcpp test                               # natively
 mcpp test --target x86_64-openkal       # the same tests as an ok image
 ```
