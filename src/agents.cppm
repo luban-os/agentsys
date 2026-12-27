@@ -255,9 +255,7 @@ Answer Agents::All::define(std::string_view asked, const std::string& name, cons
     const auto words = asked == "agent-remove" ? std::string{} : words_of(with);
     if (const auto yes = system_.judge(who, {.verb = starts_beside(asked, with, who) ? "run.beside" : verb_of(asked), .place = asked == "agent-remove" ? place_of(name) : exactly(place_of(name), with),
                                              .own = asked == "agent-set" && starts_the_owner(name, who), .named = called, .what = std::format("{} agent {}{}{}", does, name, words.empty() ? "" : ": ", words)}); !yes) return std::unexpected(yes.error());
-    if (asked == "agent-new") return roster_.make(name, with, openas::format(who.who));
-    if (asked == "agent-remove") return roster_.remove(name);
-    const auto done = roster_.change(name, with);
+    const auto done = asked == "agent-new" ? roster_.make(name, with, openas::format(who.who)) : asked == "agent-remove" ? roster_.remove(name) : roster_.change(name, with);
     if (done) control_.changed(name);
     return done;
 }
@@ -311,6 +309,7 @@ Answer Agents::All::self(std::string_view asked, const std::string& name, const 
     if (!is_agents_name(as)) return refused(std::format("agent {}", as), "is no name for one: small letters, digits, `-` and `_`");
     if (const auto fork = selves_.fork(name, as, {.all = with.value("all", false), .words = words}, by); !fork) return std::unexpected(fork.error());
     if (const auto said = roster_.change(as, made); !said) return static_cast<void>(roster_.remove(as)), said;
+    control_.changed(as);
     return roster_.one(as, {});
 }
 
@@ -326,6 +325,7 @@ Answer Agents::All::bring(const std::string& from, const std::string& as, const 
     const auto by  = openas::format(who.who);
     const auto one = selves_.bring(*given, by, as);
     if (!one) return std::unexpected(one.error());
+    control_.changed(name);
     // The runs before that line are another system's.
     if (one->anew)
         if (const auto said = selves_.add(one->name, Entry::Kind::fact, "brought", {{"by", by}}); !said) return std::unexpected(said.error());

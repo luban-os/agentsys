@@ -25,12 +25,13 @@ UTest Wake__ItIsSaidInAWordOrTwo{"Wake.ItIsSaidInAWordOrTwo", tag{"wake"}, claus
 }};
 
 UTest Wake__ItIsWokenByWhatWasSaid{"Wake.ItIsWokenByWhatWasSaid", tag{"wake"}, clause{"AGENTS-WAKE"}, [] {
-    const std::vector<Event> message {{.weight = Weight::later, .kind = "message"}}, stranger {{.weight = Weight::now, .kind = "stranger"}};
+    const Event message {.weight = Weight::later, .kind = "message"}, stranger {.weight = Weight::now, .kind = "stranger"};
     const Wakes asked {.on = {"message"}}, timed {.on = {"message"}, .every = 30min}, none;
-    expect(wakened(asked, {}, message) == Wakened::by_event && wakened(asked, {}, stranger) == Wakened::no && wakened(none, {}, stranger) == Wakened::no);
-    expect(wakened(timed, {.quiet = 29min}, {}) == Wakened::no && wakened(timed, {.quiet = 30min}, {}) == Wakened::by_time);
-    expect(wakened(timed, {.quiet = 30min, .today = 40}, message) == Wakened::spent) << "each time costs something";
+    expect(calls(asked, false, message) && !calls(asked, false, stranger) && !calls(none, false, stranger));
+    expect(wakened(asked, {}, true) == Wakened::by_event && wakened(asked, {}, false) == Wakened::no);
+    expect(wakened(timed, {.quiet = 29min}, false) == Wakened::no && wakened(timed, {.quiet = 30min}, false) == Wakened::by_time);
+    expect(wakened(timed, {.quiet = 30min, .today = 40}, true) == Wakened::spent) << "each time costs something";
     // One that is to be there is woken by whatever it would be told, unless it says by what.
-    expect(wakened(none, {.always = true}, stranger) == Wakened::by_event && wakened(none, {.always = true}, message) == Wakened::no);
-    expect(wakened(none, {.quiet = 31min, .always = true, .looks = 30min}, {}) == Wakened::by_time && wakened(asked, {.always = true}, stranger) == Wakened::no);
+    expect(calls(none, true, stranger) && !calls(none, true, message) && !calls(asked, true, stranger));
+    expect(wakened(none, {.quiet = 31min, .always = true, .looks = 30min}, false) == Wakened::by_time);
 }};

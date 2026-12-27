@@ -38,6 +38,7 @@ public:
     RunId            last_run { 0 };
 
     // ── what it was asked ───────────────────────────────────────────
+    std::atomic<std::size_t> asked { 0 };    // how often, of what is asked again and again
     struct Ran {
         std::filesystem::path program, work;
         As                    as;
@@ -56,8 +57,8 @@ public:
     std::vector<Json>          noted;
 
     Result<void> judge(const Asker& who, const Would& would) override { return judging(who, would); }
-    bool         sees(const Asker& who, std::string_view place) override { return seeing(who, place); }
-    Result<std::vector<Run>> runs(bool ended, As as) override { return listing(ended, as); }
+    bool         sees(const Asker& who, std::string_view place) override { return ++asked, seeing(who, place); }
+    Result<std::vector<Run>> runs(bool ended, As as) override { return ++asked, listing(ended, as); }
     Result<RunId>    start(const Start& start) override {
         keep(started, start);
         return starting(start);
@@ -81,8 +82,9 @@ public:
         return trying(program, with, as);
     }
     std::map<std::string, Manner> manners() override { return written; }
-    State    state() override { return current; }
+    State    state() override { return ++asked, current; }
     Happened events(std::uint64_t since, As) override {
+        ++asked;
         auto out = news;
         std::erase_if(out.events, [&](const Event& e) { return e.id != 0 && e.id <= since; });
         return out;

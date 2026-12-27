@@ -28,8 +28,10 @@ struct Away {
     std::optional<std::chrono::seconds> looks;            // that one looks around after so long
 };
 enum class Wakened : std::uint8_t { no, by_event, by_time, spent };    // `spent`: it would be, and was as often as is said
-// `events`: those it may know of, that it was not told of yet.
-Wakened wakened(const Wakes& wakes, const Away& away, std::span<const Event> events);
+// Whether this event wakes it, where it may know of it.
+bool    calls(const Wakes& wakes, bool always, const Event& event);
+// `called`: one did that it was not told of yet.
+Wakened wakened(const Wakes& wakes, const Away& away, bool called);
 
 }  // namespace luban::agentsys
 
@@ -59,16 +61,14 @@ std::expected<Wakes, std::string> read_wakes(const std::vector<std::string>& on,
     return out;
 }
 
-Wakened wakened(const Wakes& wakes, const Away& away, std::span<const Event> events) {
-    const auto wakes_it = [&](const Event& e) {
-        // One that is to be there is there again for whatever it would be told; any other for what is said of it alone.
-        return std::ranges::contains(wakes.on, e.kind) || (away.always && wakes.on.empty() && e.weight != Weight::later);
-    };
-    const bool event = std::ranges::any_of(events, wakes_it);
+// One that is to be there is there again for whatever it would be told; any other for what is said of it alone.
+bool calls(const Wakes& wakes, bool always, const Event& e) { return std::ranges::contains(wakes.on, e.kind) || (always && wakes.on.empty() && e.weight != Weight::later); }
+
+Wakened wakened(const Wakes& wakes, const Away& away, bool called) {
     const auto after = wakes.every ? wakes.every : away.always ? away.looks : std::nullopt;
-    if (!event && !(after && away.quiet >= *after)) return Wakened::no;
+    if (!called && !(after && away.quiet >= *after)) return Wakened::no;
     if (away.today >= wakes.most) return Wakened::spent;
-    return event ? Wakened::by_event : Wakened::by_time;
+    return called ? Wakened::by_event : Wakened::by_time;
 }
 
 }  // namespace luban::agentsys

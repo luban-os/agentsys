@@ -30,7 +30,7 @@ marzer.tomlplusplus = "3.4.0"
 # Who somebody is, and what kind of consequence something has.
 openlifa.openas     = { git = "https://github.com/openlifa/openas.git", rev = "9bc406f9d27440e4b91152d2f8c5e1a75268b830" }
 # Who says something and how that is proved: names, signed statements, the history of a self.
-luban.oself         = { git = "https://github.com/luban-os/oself.git", rev = "9692f0bb802d0d3d6e44ddfb6fb942e8942e7f55" }
+luban.oself         = { git = "https://github.com/luban-os/oself.git", rev = "182b80eec5c0a6e6aac0c30a9ed057c7c312baef" }
 
 # openkal is the only system interface; the implementation is chosen by the target, and an ok image
 # (`<arch>-openkal`) gets its own from its platform.

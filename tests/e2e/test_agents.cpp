@@ -513,6 +513,45 @@ E2E Agents__OneSleepsAndIsWokenByWhatWasSaid{"Agents.OneSleepsAndIsWokenByWhatWa
     expect(eq(again.history("dev"), (Words{"made", "began", "woke", "woke"})));
 }};
 
+// So many as there are that sleep, they cost what their record costs: they are not asked about one by one, and what wakes them all
+// wakes them at once.
+E2E Agents__ManySleepAndAllAreWoken{"Agents.ManySleepAndAllAreWoken", tag{"agents"}, clause{"AGENTS-WAKE"}, [] {
+    constexpr std::size_t kMany = 200;
+    There t;
+    for (std::size_t i = 1; i <= kMany; ++i) {
+        const auto name = std::format("one-{}", i);
+        fs::create_directories(t.home.agent(name));
+        std::ofstream{t.home.definition(name)} << "program = [\"omp\"]\nwake = [\"message\"]\nidle = \"10m\"\n";
+        t.system.there.push_back(run_of(i, name));
+        t.system.there.back().asleep = true;
+    }
+    t.system.news = {.last = 3, .events = {}};
+    t.agents.look(true);
+    const auto before = t.system.asked.load();
+    for (int i = 0; i < 5; ++i) t.agents.look(false);
+    expect(le(t.system.asked - before, 4uz)) << t.system.asked - before;
+    // One that says who asks at once of them all, and takes its time for each.
+    std::atomic<int> now {0}, most {0};
+    std::mutex       lock;
+    t.system.waking = [&](RunId run, const Start&) -> Result<void> {
+        const int is = ++now;
+        for (int seen = most; is > seen && !most.compare_exchange_weak(seen, is);) {}
+        std::this_thread::sleep_for(20ms);
+        --now;
+        const std::scoped_lock held{lock};
+        t.system.there[run - 1].asleep = false;
+        return {};
+    };
+    t.system.news = {.last = 4, .events = {{.id = 4, .weight = Weight::soon, .kind = "message", .place = "agents", .what = "all of you"}}};
+    t.agents.look(true);
+    std::ranges::sort(t.system.woken);
+    expect(eq(t.system.woken.size(), kMany) && std::ranges::adjacent_find(t.system.woken) == t.system.woken.end()) << "each once, and none left out";
+    expect(gt(most.load(), 4)) << most;
+    t.system.news.events.clear();
+    t.agents.look(true);
+    expect(eq(t.system.woken.size(), kMany));
+}};
+
 // A network of agents: what binds is judged, what follows is remembered, and what was said is never told as if it was so.
 E2E Agents__TheyAgreeWithOthersByWhatTheySay{"Agents.TheyAgreeWithOthersByWhatTheySay", tag{"agents"}, clause{"AGENTS-NETWORK"}, clause{"AGENTS-RELATIONS"}, [] {
     FakeNetwork net;
