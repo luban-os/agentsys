@@ -1,41 +1,18 @@
-// luban.agentsys.self: the self of an agent (docs/self.md, openself 0.1): a number that is its own for good, where it
-// comes from, and a history that is only ever added to, each line saying which one it follows. Its memory and its skills
-// go with it. Its name may change and its body be another; what does not go on from its last line is not it.
+// luban.agentsys.self: the self of an agent (docs/self.md, openself 7) as it is kept here: a number that is its own for good,
+// where it comes from, a history that is only ever added to, and the name it signs by, whose keys the system keeps. Its
+// memory and its skills go with it. What it is called may change and its body be another; what does not go on from its last
+// line is not it.
 export module luban.agentsys.self;
 
 import std;
 export import luban.agentsys.home;
 export import luban.agentsys.system;
+export import luban.oself;
 
 export namespace luban::agentsys {
 
-inline constexpr std::string_view kOpenself = "0.1";
-
-// A line of a history. It says what changed, by number and name; what was said or done is kept elsewhere.
-struct Entry {
-    enum class Kind : std::uint8_t {
-        fact,       // the system saw it
-        meaning     // the agent made it so
-    };
-    std::uint64_t n { 0 };
-    std::string   before;    // the SHA-256 of the line before; of the first one, of `self.json`
-    std::int64_t  when { 0 };
-    Kind          kind { Kind::fact };
-    std::string   what;      // a word: `made`, `learnt`, `forgot`, `skill`, `forked`, `renamed`
-    Json          with;      // an object
-};
-
-struct Self {
-    std::string        number;                // 32 hexadecimal digits
-    std::string        origin;                // `made`, `forked`, `brought`
-    std::string        parent, parent_tip;    // of one that was forked: whose number, and how far that had come
-    std::string        by;
-    std::int64_t       when { 0 };
-    std::vector<Entry> history;
-    std::string        tip;                   // the SHA-256 of the last line
-
-    std::string name() const;    // as the history says it was called last
-};
+using oself::Entry;
+using oself::Self;
 
 // A self from the text of its `self.json` and of its history: every line follows the one before, or it is said which does
 // not. A last line without its end was never written, and is left out.
@@ -52,15 +29,16 @@ struct Given {
     std::string                from;                   // the directory
     Self                       self;
     std::string                head, history;
-    std::optional<std::string> memory, definition;
+    std::string                keys;                   // its key line; empty: it has no name to sign by
+    std::optional<std::string> memory, definition, relations;
     std::vector<std::string>   program;                // the one its definition names
     std::map<std::string, std::map<std::string, std::string, std::less<>>> skills;    // their files, by the skills' names
     std::vector<std::string>   left_out;               // the skills it had besides, which could not be given
 
     std::string digest() const;    // the SHA-256 of all of it
 };
-// The whole of its history follows line by line, and all of it reads, or it is said what does not. Nothing is followed
-// through a link: what is brought is what lies there.
+// The whole of its history follows line by line, its keys are the ones its history names, and all of it reads, or it is said
+// what does not. Nothing is followed through a link: what is brought is what lies there.
 Result<Given> read_given(const std::filesystem::path& directory);
 
 // The name an agent that was brought is under, and whether anything came: what is here already is not brought again.
@@ -89,8 +67,16 @@ public:
     // Held while something of a self is read to be written again.
     std::unique_lock<std::recursive_mutex> hold() const { return std::unique_lock{lock_}; }
 
-    // The self of an agent; one that has none yet gets one, made `by`.
+    // The self of an agent; one that has none yet gets one, made `by`. One that has no name to sign by, as those of openself
+    // 0.1, gets one where the system keeps keys: nothing that was written changes.
     Result<Self> of(std::string_view name, std::string_view by = "system");
+    // Its key line, for whoever is to check what it signs; empty where it has none.
+    Result<std::string> keys(std::string_view name);
+    // The next key takes the place of the current one: that was lost, or another has it, or two went on from one place and
+    // these are the statements that hold.
+    Result<void> rekey(std::string_view name, std::span<const std::string> holds, std::string_view by);
+    // What was said so far, signed: with it lines that were taken from the end are missed. Empty where it cannot sign.
+    Result<std::string> tip(std::string_view name);
     // Refuses where the history of an agent cannot be added to, before a change is made that it would have to say.
     Result<void> ready(std::string_view name);
     // One line more. Whatever it says goes through `System::without_secrets` first: a history is never changed after.
@@ -125,7 +111,6 @@ import luban.agentsys.identity;
 import luban.agentsys.memory;
 import luban.agentsys.skills;
 import luban.agentsys.written;
-import luban.sha.sha256;
 import mcpplibs.os.fs;
 import mcpplibs.os.random;
 
@@ -136,46 +121,16 @@ namespace {
 namespace fs   = std::filesystem;
 namespace disk = mcpplibs::os::fs;
 
-constexpr std::string_view kHead = "self.json", kHistory = "history";
+constexpr std::string_view kHead = "self.json", kHistory = "history", kKeys = "keys", kTip = "tip";
 constexpr std::string_view kLeftOut = "left-out.json";    // the skills a self has and that are not with it: `{"skills": [<name>…]}`
-constexpr std::string_view kKinds[]   = {"fact", "meaning"};
-constexpr std::string_view kOrigins[] = {"made", "forked", "brought"};
 // What in an agent's directory is its self. All else there is its definition, or its body's, and stays where it is.
-constexpr std::string_view kOfASelf[] = {"self", "memory.json", "skills"};
+constexpr std::string_view kOfASelf[] = {"self", "memory.json", "relations.json", "skills"};
 // The order in which what was built takes its place: all that goes with the self before the self.
-constexpr std::string_view kInOrder[] = {"skills", "memory.json", "agent.toml", "self"};
+constexpr std::string_view kInOrder[] = {"skills", "memory.json", "relations.json", "agent.toml", "self"};
 
-bool is_hex(std::string_view text, std::size_t size) { return text.size() == size && text.find_first_not_of("0123456789abcdef") == text.npos; }
-
-std::string written_entry(const Entry& e) {
-    const Json line {{"n", e.n}, {"before", e.before}, {"when", e.when}, {"kind", kKinds[std::to_underlying(e.kind)]}, {"what", e.what}, {"with", e.with}};
-    return line.dump(-1, ' ', false, Json::error_handler_t::replace);
-}
-
-std::optional<Entry> read_entry(std::string_view line) {
-    const auto json = read_json(line);
-    if (!json.is_object()) return std::nullopt;
-    try {
-        const auto kind = std::ranges::find(kKinds, json.at("kind").get<std::string>());
-        Entry out {.n = json.at("n").get<std::uint64_t>(), .before = json.at("before").get<std::string>(), .when = json.at("when").get<std::int64_t>(),
-                   .kind = Entry::Kind::fact, .what = json.at("what").get<std::string>(), .with = json.at("with")};
-        if (kind == std::end(kKinds) || out.what.empty() || !out.with.is_object()) return std::nullopt;
-        out.kind = static_cast<Entry::Kind>(kind - std::begin(kKinds));
-        return out;
-    } catch (const Json::exception&) {
-        return std::nullopt;
-    }
-}
-
-// The history as far as its lines have ended.
-std::string_view whole_lines(std::string_view history) { return history.substr(0, history.rfind('\n') + 1); }
-
-// The text of `self.json` as its digest is taken: the names in order and nothing between.
-std::string canonical(std::string_view head) { return nlohmann::json::parse(head).dump(); }
-
-// The two files of a self, and what they say.
+// The files of a self, and what they say.
 struct Stored {
-    std::string head, history;
+    std::string head, history, keys;
     Self        self;
 };
 
@@ -196,7 +151,14 @@ Result<Stored> stored_in(const fs::path& directory) {
         for (auto& p : self.error()) p.where = std::format("{}: {}", directory.string(), p.where);
         return std::unexpected(std::move(self.error()));
     }
-    return Stored{std::move(*head), std::move(*history), std::move(*self)};
+    // Its keys are of the name its history says. Without them it is who it was, and nobody can check what it signed.
+    auto keys = read_file(directory / kKeys);
+    if (!keys) return refused((directory / kKeys).string(), keys.error());
+    if (*keys) {
+        const auto line = oself::KeyLine::read(**keys);
+        if (!line || (!self->subject().empty() && line->name() != self->subject())) return refused((directory / kKeys).string(), "is not the key line of the name in its history");
+    }
+    return Stored{std::move(*head), std::move(*history), keys->value_or(""), std::move(*self)};
 }
 
 Result<void> put(const fs::path& file, std::string_view text) {
@@ -210,16 +172,41 @@ Result<std::string> new_number() {
     return std::move(*number);
 }
 
-Json new_head(std::string_view number, std::string_view origin, std::string_view by) {
-    return Json{{"openself", kOpenself}, {"number", number}, {"origin", origin}, {"by", by}, {"when", now()}};
+// A new self: its head, and the line that says it was made, and what it was called.
+Result<void> write_new_self(const fs::path& directory, const oself::Head& head, Json with) {
+    const auto text = oself::written(head);
+    if (auto done = put(directory / kHead, text); !done) return done;
+    return put(directory / kHistory, oself::written(oself::first_entry(text, Entry::Kind::fact, "made", std::move(with), head.when)) + "\n");
 }
 
-// A new self: its head, and the line that says it was made, and what it was called.
-Result<void> write_new_self(const fs::path& directory, const Json& head, Json with) {
-    const auto text = head.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
-    const Entry first {.n = 1, .before = luban::sha256::hex(canonical(text)), .when = head.at("when").get<std::int64_t>(), .kind = Entry::Kind::fact, .what = "made", .with = std::move(with)};
-    if (auto done = put(directory / kHead, text); !done) return done;
-    return put(directory / kHistory, written_entry(first) + "\n");
+// One line more; a line that was never finished goes before the next one is written.
+Result<void> add_line(const fs::path& directory, const Stored& stored, const Entry& entry) {
+    const auto file  = directory / kHistory;
+    const auto whole = oself::whole_lines(stored.history);
+    if (whole.size() != stored.history.size())
+        if (auto done = put(file, whole); !done) return done;
+    if (const auto added = disk::append(file, oself::written(entry) + "\n"); !added) return refused(file.string(), added.error().message());
+    if (const auto synced = disk::sync(file); !synced) return refused(file.string(), synced.error().message());
+    return {};
+}
+
+// It gets a name to sign by (openself 7.6): the keys are there before the line that names them, and one that was ended
+// between the two finds them and says the line. Where the system keeps no keys, it stays without.
+Result<Stored> with_a_name(System& system, const fs::path& directory, Stored stored, Json more = Json::object()) {
+    if (!stored.self.subject().empty()) return stored;
+    auto kept = read_file(directory / kKeys);
+    if (!kept) return refused((directory / kKeys).string(), kept.error());
+    auto line = *kept ? oself::KeyLine::read(**kept) : oself::Result<oself::KeyLine>{std::unexpected(oself::Fault::malformed)};
+    if (!line) {
+        more["was"] = {{"number", stored.self.number}, {"tip", stored.self.tip}};
+        const auto made = system.new_subject(openself::Subject::agent, more);
+        if (!made) return stored;
+        line = oself::KeyLine::read(*made);
+        if (!line) return refused("the keys of an agent", "do not read as the system gave them");
+        if (auto done = put(directory / kKeys, *made); !done) return std::unexpected(done.error());
+    }
+    if (auto done = add_line(directory, stored, oself::next_entry(stored.self, Entry::Kind::fact, "named", {{"name", line->name()}}, now())); !done) return std::unexpected(done.error());
+    return stored_in(directory);
 }
 
 bool there(const fs::path& at) {
@@ -266,17 +253,18 @@ Result<Stored> stored_of(const Home& home, System& system, std::string_view name
     std::error_code wrong;
     const auto      type = fs::symlink_status(at, wrong).type();
     if (type == fs::file_type::none) return refused(at.string(), wrong.message());
-    if (type != fs::file_type::not_found) return stored_in(at);
+    const auto named = [&](Stored stored) { return with_a_name(system, at, std::move(stored)); };
+    if (type != fs::file_type::not_found) return stored_in(at).and_then(named);
     if (!is_agent(home, name)) return refused(std::format("agent {}", name), std::string{kNotThere});
     const auto number = new_number();
     if (!number) return std::unexpected(number.error());
     // Whole or not at all.
     const auto built = home.agent(name) / ".self.new";
     fs::remove_all(built, wrong);
-    if (auto done = write_new_self(built, new_head(*number, "made", system.without_secrets(by)), Json{{"name", name}}); !done) return std::unexpected(done.error());
+    if (auto done = write_new_self(built, {.number = *number, .origin = "made", .by = system.without_secrets(by), .when = now(), .parent = {}, .parent_tip = {}}, Json{{"name", name}}); !done) return std::unexpected(done.error());
     if (const auto moved = disk::rename(built, at); !moved) return refused(at.string(), moved.error().message());
     if (const auto synced = disk::sync(home.agent(name)); !synced) return refused(at.string(), synced.error().message());
-    return stored_in(at);
+    return stored_in(at).and_then(named);
 }
 
 // Every text in it as it may be told.
@@ -427,7 +415,7 @@ Result<void> put_left_out(const fs::path& directory, const std::vector<std::stri
 // after this system, its program as well.
 Result<std::string> definition_brought(std::string_view name, const Given& given) {
     Written said {*given.definition};
-    Said    kept {.purpose = said.word("purpose"), .in = {}, .when = {}, .tick = said.word("tick"), .program = {}};
+    Said    kept {.purpose = said.word("purpose"), .in = {}, .when = {}, .tick = said.word("tick"), .limit = {}, .idle = {}, .program = {}, .wake = {}};
     said.leave_the_rest();
     if (name != kAdmin && !given.program.empty()) kept.program = given.program;
     return with_said({}, kept);
@@ -450,6 +438,14 @@ Result<std::optional<std::string>> name_here(const Home& home, std::string_view 
 }
 
 // ── given ────────────────────────────────────────────────────────────
+
+// How far its history has come, said by itself (openself 7.4); empty where it cannot sign.
+std::string tip_of(System& system, const Stored& stored) {
+    const auto name = stored.self.subject();
+    if (name.empty()) return {};
+    const auto said = system.sign(name, {.kind = std::string{openself::kind::tip}, .from = name, .when = now(), .body = {{"n", stored.self.history.size()}, {"tip", stored.self.tip}}});
+    return said ? said->text() : std::string{};
+}
 
 // Texts without secrets, and skills as they are or not at all; the head and the history as they are, for the chain
 // rests on their bytes. The head comes last, so that what was not given whole is no self.
@@ -481,7 +477,15 @@ Result<Problems> write_given(const Home& home, System& system, std::string_view 
     if (!definition) return refused(home.definition(name).string(), definition.error());
     if (*definition)
         if (auto done = put(to / "agent.toml", system.without_secrets(**definition)); !done) return std::unexpected(done.error());
-    if (auto done = put(to / kHistory, whole_lines(stored.history)); !done) return std::unexpected(done.error());
+    const auto relations = read_file(home.relations(name));
+    if (!relations) return refused(home.relations(name).string(), relations.error());
+    if (*relations)
+        if (auto done = put(to / "relations.json", system.without_secrets(**relations)); !done) return std::unexpected(done.error());
+    if (!stored.keys.empty())
+        if (auto done = put(to / kKeys, stored.keys); !done) return std::unexpected(done.error());
+    if (const auto tip = tip_of(system, stored); !tip.empty())
+        if (auto done = put(to / kTip, tip); !done) return std::unexpected(done.error());
+    if (auto done = put(to / kHistory, oself::whole_lines(stored.history)); !done) return std::unexpected(done.error());
     return put(to / kHead, stored.head).transform([&] { return std::move(left); });
 }
 
@@ -489,11 +493,15 @@ Result<Problems> write_given(const Home& home, System& system, std::string_view 
 Result<void> write_brought(const Home& home, const Given& given, std::string_view history, std::string_view name, const fs::path& built) {
     if (auto done = put(built / "self" / kHead, given.head); !done) return done;
     if (auto done = put(built / "self" / kHistory, history); !done) return done;
+    if (!given.keys.empty())
+        if (auto done = put(built / "self" / kKeys, given.keys); !done) return done;
     // What is here gets something that takes its place, if an empty one: nothing is moved away that has nothing to
     // follow it, so that a replacement that was ended can always be finished.
     std::error_code none;
     if (given.memory || there(home.memory(name)))
         if (auto done = put(built / "memory.json", given.memory ? *given.memory : written(Book{})); !done) return done;
+    if (given.relations || there(home.relations(name)))
+        if (auto done = put(built / "relations.json", given.relations.value_or("{}")); !done) return done;
     if (there(home.skills(name))) fs::create_directories(built / "skills", none);
     if (auto done = bring_skills(given, built / "skills", home.skills(name)); !done) return done;
     const auto have = skills_in(built / "skills");
@@ -505,72 +513,51 @@ Result<void> write_brought(const Home& home, const Given& given, std::string_vie
 
 }  // namespace
 
-std::string Self::name() const {
-    for (const auto& e : history | std::views::reverse) {
-        if (e.what != "made" && e.what != "renamed") continue;
-        if (const auto it = e.with.find("name"); it != e.with.end() && it->is_string()) return it->get<std::string>();
-    }
-    return {};
-}
-
 Result<Self> read_self(std::string_view head, std::string_view history) {
-    if (!read_json(head).is_object()) return refused("self.json", "does not read");
-    const auto json = nlohmann::json::parse(head, nullptr, false);
-    Self out;
-    try {
-        if (const auto version = json.at("openself").get<std::string>(); version != kOpenself)
-            return refused("self.json", std::format("is openself {}, and {} is what is read here", version, kOpenself));
-        out.number = json.at("number").get<std::string>();
-        out.origin = json.at("origin").get<std::string>();
-        out.by     = json.at("by").get<std::string>();
-        out.when   = json.at("when").get<std::int64_t>();
-        if (out.origin == "forked") {
-            out.parent     = json.at("parent").at("number").get<std::string>();
-            out.parent_tip = json.at("parent").at("tip").get<std::string>();
-        }
-    } catch (const nlohmann::json::exception&) {
-        return refused("self.json", "does not say all of openself, number, origin, by and when (and of a fork its parent)");
-    }
-    if (!is_hex(out.number, 32)) return refused("self.json", "has a number that is not 32 hexadecimal digits");
-    if (!std::ranges::contains(kOrigins, out.origin)) return refused("self.json", std::format("has the origin `{}`", out.origin), "made, forked, brought");
-    out.tip = luban::sha256::hex(json.dump());
-    for (std::size_t from = 0, end = 0; (end = history.find('\n', from)) != history.npos; from = end + 1) {
-        const auto line  = history.substr(from, end - from);
-        const auto n     = out.history.size() + 1;
-        auto       entry = read_entry(line);
-        if (!entry) return refused(std::format("history line {}", n), "does not read");
-        if (entry->n != n || entry->before != out.tip)
-            return refused(std::format("history line {}", n), std::format("does not follow from {}", n == 1 ? std::string{"self.json"} : std::format("line {}", n - 1)),
-                           "a history is only ever added to: something in it was changed, removed or put in");
-        out.tip = luban::sha256::hex(line);
-        out.history.push_back(std::move(*entry));
-    }
-    if (out.history.empty()) return refused("history", "has no line, and a self has the one that says it was made");
-    return out;
+    auto self = oself::read_self(head, history);
+    if (self) return std::move(*self);
+    const auto [fault, line] = self.error();
+    if (line == 0) return refused("self.json", "does not say all of openself (0.1 or 0.2), number, origin, by and when (and of a fork its parent)");
+    if (line == 1 && oself::whole_lines(history).empty()) return refused("history", "has no line, and a self has the one that says it was made");
+    if (fault == oself::Fault::follows)
+        return refused(std::format("history line {}", line), std::format("does not follow from {}", line == 1 ? std::string{"self.json"} : std::format("line {}", line - 1)),
+                       "a history is only ever added to: something in it was changed, removed or put in");
+    return refused(std::format("history line {}", line), "does not read");
 }
 
 std::string Given::digest() const {
     // Each part with its length, so that no two of them read as others.
     std::string all;
     const auto  add = [&](std::string_view part) { all += std::format("{}:{}\n", part.size(), part); };
-    add(head), add(history), add(memory.value_or("")), add(definition.value_or(""));
+    add(head), add(history), add(keys), add(memory.value_or("")), add(definition.value_or("")), add(relations.value_or(""));
     for (const auto& [name, files] : skills) {
         add(name);
         for (const auto& [file, text] : files) add(file), add(text);
         add({});
     }
     for (const auto& name : left_out) add(name);
-    return luban::sha256::hex(all);
+    return oself::sha256(all);
 }
 
 Result<Given> read_given(const std::filesystem::path& directory) {
     std::error_code wrong;
-    for (const std::string_view name : {kHead, kHistory, kLeftOut, std::string_view{"memory.json"}, std::string_view{"skills"}, std::string_view{"agent.toml"}})
+    for (const std::string_view name : {kHead, kHistory, kKeys, kTip, kLeftOut, std::string_view{"memory.json"}, std::string_view{"relations.json"}, std::string_view{"skills"}, std::string_view{"agent.toml"}})
         if (fs::is_symlink(directory / name, wrong)) return refused((directory / name).string(), "is a link, and what is brought is brought as it lies there");
     auto stored = stored_in(directory);
     if (!stored) return std::unexpected(stored.error());
-    Given out {.from = plain(directory), .self = std::move(stored->self), .head = std::move(stored->head), .history = std::string{whole_lines(stored->history)}, .memory = {}, .definition = {}, .program = {}, .skills = {}, .left_out = {}};
-    for (const auto& [name, into] : {std::pair{"memory.json", &out.memory}, std::pair{"agent.toml", &out.definition}}) {
+    if (stored->self.subject().empty() != stored->keys.empty()) return refused((directory / kKeys).string(), stored->keys.empty() ? "is not there, and its history has a name" : "is there, and its history has no name");
+    Given out {.from = plain(directory), .self = std::move(stored->self), .head = std::move(stored->head), .history = std::string{oself::whole_lines(stored->history)}, .keys = std::move(stored->keys), .memory = {}, .definition = {}, .relations = {}, .program = {}, .skills = {}, .left_out = {}};
+    // It says itself how far it has come: a line that was taken from its end is missed.
+    const auto tip = read_file(directory / kTip);
+    if (!tip) return refused((directory / kTip).string(), tip.error());
+    if (*tip) {
+        const auto line = oself::KeyLine::read(out.keys);
+        const auto said = line ? oself::check(**tip, &*line, now(), true) : oself::Result<oself::Statement>{std::unexpected(oself::Fault::author)};
+        if (!said || said->kind != openself::kind::tip) return refused((directory / kTip).string(), "is not signed by it");
+        if (oself::number_in(said->body, "n") != std::optional{static_cast<std::int64_t>(out.self.history.size())} || oself::text_in(said->body, "tip") != out.self.tip)
+            return refused((directory / kTip).string(), "says another last line than the history has", "a history is given whole: lines of it were taken away, or put to it");
+    }
+    for (const auto& [name, into] : {std::pair{"memory.json", &out.memory}, std::pair{"agent.toml", &out.definition}, std::pair{"relations.json", &out.relations}}) {
         auto text = read_file(directory / name);
         if (!text) return refused((directory / name).string(), text.error());
         *into = std::move(*text);
@@ -631,16 +618,31 @@ Result<void> Selves::add(std::string_view name, Entry::Kind kind, std::string_vi
     const auto held   = hold();
     const auto stored = stored_of(home_, system_, name, "system");
     if (!stored) return std::unexpected(stored.error());
-    const Entry entry {.n = stored->self.history.size() + 1, .before = stored->self.tip, .when = now(), .kind = kind,
-                       .what = system_.without_secrets(what), .with = cleaned(system_, std::move(with))};
-    const auto file  = home_.self(name) / kHistory;
-    const auto whole = whole_lines(stored->history);
-    // A line that was never finished goes before the next one is written.
-    if (whole.size() != stored->history.size())
-        if (auto done = put(file, whole); !done) return done;
-    if (const auto added = disk::append(file, written_entry(entry) + "\n"); !added) return refused(file.string(), added.error().message());
-    if (const auto synced = disk::sync(file); !synced) return refused(file.string(), synced.error().message());
-    return {};
+    return add_line(home_.self(name), *stored, oself::next_entry(stored->self, kind, system_.without_secrets(what), cleaned(system_, std::move(with)), now()));
+}
+
+Result<std::string> Selves::keys(std::string_view name) {
+    const auto held = hold();
+    return stored_of(home_, system_, name, "system").transform([](Stored stored) { return std::move(stored.keys); });
+}
+
+Result<std::string> Selves::tip(std::string_view name) {
+    const auto held = hold();
+    return stored_of(home_, system_, name, "system").transform([&](const Stored& stored) { return tip_of(system_, stored); });
+}
+
+Result<void> Selves::rekey(std::string_view name, std::span<const std::string> holds, std::string_view by) {
+    const auto held   = hold();
+    const auto stored = stored_of(home_, system_, name, by);
+    if (!stored) return std::unexpected(stored.error());
+    const auto called = std::format("agent {}", name);
+    if (stored->keys.empty()) return refused(called, "has no keys: this system keeps none");
+    const auto next = system_.next_key(stored->keys, holds);
+    if (!next) return std::unexpected(next.error());
+    const auto was = oself::KeyLine::read(stored->keys), is = oself::KeyLine::read(*next);
+    if (!was || !is || !was->begins(*is) || is->keys().size() != was->keys().size() + 1) return refused(called, "got keys that do not go on from those it has");
+    if (auto done = put(home_.self(name) / kKeys, *next); !done) return done;
+    return add(name, Entry::Kind::fact, "rekeyed", {{"key", is->key()}, {"by", by}});
 }
 
 Result<Self> Selves::fork(std::string_view parent, std::string_view name, const Passing& passing, std::string_view by) {
@@ -655,9 +657,11 @@ Result<Self> Selves::fork(std::string_view parent, std::string_view name, const 
     if (!number) return std::unexpected(number.error());
     const auto built = aside(home_, name);
     if (!built) return std::unexpected(built.error());
-    Json head      = new_head(*number, "forked", system_.without_secrets(by));
-    head["parent"] = {{"number", from->number}, {"tip", from->tip}};
-    auto done      = write_new_self(*built / "self", head, Json{{"name", name}, {"from", parent}});
+    auto done = write_new_self(*built / "self", {.number = *number, .origin = "forked", .by = system_.without_secrets(by), .when = now(), .parent = from->number, .parent_tip = from->tip}, Json{{"name", name}, {"from", parent}});
+    // It has a name of its own, which says from whom it was forked.
+    if (done) done = stored_in(*built / "self").and_then([&](Stored stored) {
+        return with_a_name(system_, *built / "self", std::move(stored), from->subject().empty() ? Json::object() : Json{{"parent", {{"name", from->subject()}, {"tip", from->tip}}}});
+    }).transform([](const Stored&) {});
     if (done && (passing.all || !passing.words.empty())) {
         done = pass_memory(home_, parent, passing, *built);
         if (done) done = pass_skills(home_, parent, name, passing, *built);
@@ -710,10 +714,12 @@ Result<Brought> Selves::bring(const Given& given, std::string_view by, std::stri
         if (!local) return std::unexpected(local.error());
         // It is not newer where its last line is one of the lines here: then it is a beginning of what is here, and nothing
         // of it is taken. The lines say which one each follows, so that one line in common is all before it in common.
-        const bool further = std::ranges::contains(local->self.history, self.tip, &Entry::before);
-        if (further || local->self.tip == self.tip) return Brought{to, false, further};
-        // It goes on from here if the last line here is one of its own.
-        if (!std::ranges::contains(self.history, local->self.tip, &Entry::before))
+        const auto stands = oself::stands(self, local->self);
+        if (stands == oself::Stands::begins) return Brought{to, false, local->self.tip != self.tip};
+        // It goes on from here if the last line here is one of its own, and its keys are those that are here, or go on from
+        // them: a history anybody could write is not enough where it has a name.
+        const auto keys_here = oself::KeyLine::read(local->keys), its_keys = oself::KeyLine::read(given.keys);
+        if (stands == oself::Stands::apart || (keys_here && !(its_keys && keys_here->begins(*its_keys))))
             return refused(std::format("agent {}", to), "is here, and both went their own way: what is brought does not go on from its last line",
                            "there are never two of one: go on with one of them, or fork it");
     } else if (has_of_a_self(home_, to)) {
@@ -723,9 +729,7 @@ Result<Brought> Selves::bring(const Given& given, std::string_view by, std::stri
     }
     std::string history = given.history;
     if (!*here && !self.name().empty() && to != self.name()) {
-        const Entry renamed {.n = self.history.size() + 1, .before = self.tip, .when = now(), .kind = Entry::Kind::fact, .what = "renamed",
-                             .with = cleaned(system_, {{"name", to}, {"was", self.name()}, {"by", by}})};
-        history += written_entry(renamed) + "\n";
+        history += oself::written(oself::next_entry(self, Entry::Kind::fact, "renamed", cleaned(system_, {{"name", to}, {"was", self.name()}, {"by", by}}), now())) + "\n";
     }
     Brought out {to, true};
     for (const auto there = skills_in(home_.skills(to)); const auto& one : given.left_out)

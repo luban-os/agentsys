@@ -3,6 +3,7 @@
 //   memory.json   what all share          agents/<name>/agent.toml    its definition, which a person writes
 //   skills/       what all can do                       self/         where it comes from, and its history
 //   skills.json   how each skill stands                 memory.json   what it learnt
+//                                                       relations.json    whom it knows, and how far it trusts them
 //                                                       skills/       what it can do
 //                                                       home/ work/   of its body, and no part of itself
 export module luban.agentsys.home;
@@ -25,6 +26,7 @@ struct Home {
     std::filesystem::path work(std::string_view name) const { return agent(name) / "work"; }
     // Of an agent, or with no name of all of them.
     std::filesystem::path memory(std::string_view name) const { return (name.empty() ? root : agent(name)) / "memory.json"; }
+    std::filesystem::path relations(std::string_view name) const { return (name.empty() ? root : agent(name)) / "relations.json"; }
     std::filesystem::path skills(std::string_view name) const { return (name.empty() ? root : agent(name)) / "skills"; }
     std::filesystem::path tracks() const { return root / "skills.json"; }
 };

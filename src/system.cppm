@@ -6,6 +6,7 @@ export module luban.agentsys.system;
 
 import std;
 export import luban.agentsys.base;
+export import luban.oself;
 import openas;
 
 export namespace luban::agentsys {
@@ -42,6 +43,7 @@ struct Run {
     std::string                 in;                      // the environment it is in
     std::string                 state;                   // `running`
     bool                        active { false }, paused { false };
+    bool                        asleep { false };        // it is there, and nothing executes it until it is woken
     bool                        beside { false };        // it is held in another's place, and does nothing of its own
     bool                        terminal { false };      // it has one of its own, which can be written to
     bool                        stopped { false };       // somebody ended it, who meant that
@@ -116,6 +118,10 @@ public:
     // Those that run, and with `ended` those that ran; that they cannot be told is not that there are none.
     virtual Result<std::vector<Run>>  runs(bool ended, As as) = 0;
     virtual Result<RunId>             start(const Start& start) = 0;                       // by the system's own word
+    // A run that has nothing in hand needs no process: it is what it was, and goes on when it is woken, with a body that is
+    // started so. Refused where it could not go on, or somebody is at its terminal, or runs of its own go on.
+    virtual Result<void>              sleep(RunId run) = 0;
+    virtual Result<void>              wake(RunId run, const Start& as) = 0;
     virtual bool                      attended(RunId run) = 0;                             // a person is at its terminal
     virtual std::shared_ptr<Terminal> terminal(RunId run) = 0;                             // nothing: it cannot be reached
     // A program of a skill, in the place of `as`; and one whose every change is thrown away, until it returned.
@@ -136,6 +142,13 @@ public:
     virtual std::optional<Tail> end_of(const std::filesystem::path& directory, std::string_view beneath, std::size_t most) = 0;
     // A text as it may be kept and told: with nothing secret in it.
     virtual std::string without_secrets(std::string_view text) = 0;
+
+    // The keys of the agents are the system's to keep, and nobody else has them (openself 2). A new subject, whose inception says
+    // `more`: its key line. Its next key: the key line with that. What a subject says, signed by its current key; nothing
+    // where its keys are not here.
+    virtual Result<std::string>             new_subject(openself::Subject subject, const Json& more) = 0;
+    virtual Result<std::string>             next_key(std::string_view keys, std::span<const std::string> holds) = 0;
+    virtual std::optional<oself::Statement> sign(std::string_view subject, oself::Statement what) = 0;
 };
 
 }  // namespace luban::agentsys

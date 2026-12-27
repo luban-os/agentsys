@@ -2,7 +2,7 @@
 // is another self, and one that was given comes back only where it went on from what is here.
 import std;
 import nlohmann.json;
-import luban.sha.sha256;
+import luban.oself;
 import luban.agentsys.base;
 import luban.agentsys.books;
 import luban.agentsys.home;
@@ -15,6 +15,7 @@ import mcpplibs.mtest;
 using namespace mcpplibs::mtest;
 using namespace luban::agentsys;
 namespace fs = std::filesystem;
+namespace oself = luban::oself;
 
 namespace {
 
@@ -145,6 +146,83 @@ void ended_after(int last) {
 
 // ── a self ───────────────────────────────────────────────────────────
 
+// ── a name to sign by ────────────────────────────────────────────────
+
+UTest Self__OneOfBeforeGetsAName{"Self.OneOfBeforeGetsAName", tag{"self"}, clause{"AGENTS-NAME"}, [] {
+    Machine m {"a"};
+    m.learn("fetch first");
+    const auto before = content(m.history());
+    expect(m.selves.of("dev")->subject().empty() && !fs::exists(m.home.self("dev") / "keys") && m.selves.tip("dev")->empty()) << "a system that keeps no keys";
+    expect(!m.selves.rekey("dev", {}, "owner").has_value());
+    m.system.keeps_keys = true;
+    const auto self = m.selves.of("dev");
+    expect(fatal(self.has_value())) << why(self);
+    expect(eq(said(*self), (Words{"made", "learnt", "named"})) && content(m.history()).starts_with(before)) << "nothing that was written changes";
+    const auto keys = oself::KeyLine::read(*m.selves.keys("dev"));
+    expect(fatal(keys.has_value()));
+    expect(eq(keys->name(), self->subject()) && keys->subject() == openself::Subject::agent);
+    const auto was = keys->statements().front().body["was"];
+    expect(eq(was["number"], self->number) && eq(was["tip"], self->history.back().before));
+    // Ended between its keys and the line that names them: the same name, and no other.
+    write(m.history(), before);
+    expect(eq(m.selves.of("dev")->subject(), keys->name()));
+    // Lines that go on from there, and the next of its keys.
+    m.learn("then merge");
+    const auto tip = oself::check(*m.selves.tip("dev"), &*keys, now());
+    expect(fatal(tip.has_value()));
+    expect(eq(tip->body["n"], 4) && eq(tip->body["tip"], m.selves.of("dev")->tip));
+    expect(m.selves.rekey("dev", {}, "owner").has_value());
+    const auto next = oself::KeyLine::read(*m.selves.keys("dev"));
+    expect(fatal(next.has_value() && keys->begins(*next)));
+    expect(oself::check(*m.selves.tip("dev"), &*next, now()).has_value() && eq(said(*m.selves.of("dev")).back(), "rekeyed"));
+    // Keys of another are not its keys.
+    fs::create_directories(m.home.agent("ops"));
+    write(m.home.self("dev") / "keys", *m.selves.keys("ops"));
+    expect(why(m.selves.of("dev")).contains("is not the key line of the name in its history")) << why(m.selves.of("dev"));
+}};
+
+UTest Carry__OneWithANameIsWhoItSaysItIs{"Carry.OneWithANameIsWhoItSaysItIs", tag{"self"}, clause{"AGENTS-NAME"}, clause{"AGENTS-CARRY"}, clause{"AGENTS-FORK"}, [] {
+    Machine a {"a"}, b {"b"};
+    a.system.keeps_keys = true;
+    a.learn("fetch first");
+    expect(fatal(write_file(a.home.relations("dev"), "{\"relations\": []}\n").has_value()));
+    const fs::path one = temp_dir() / "one", two = temp_dir() / "two", three = temp_dir() / "three";
+    expect(fatal(a.selves.give("dev", one).has_value()));
+    expect(fs::exists(one / "keys") && fs::exists(one / "tip") && fs::exists(one / "relations.json"));
+    // Lines taken from its end are missed, and so are its keys.
+    const auto lines = lines_of(one / "history");
+    write_lines(one / "history", {lines.begin(), lines.end() - 1});
+    expect(why(read_given(one)).contains("says another last line than the history has")) << why(read_given(one));
+    // And another last line that follows as well.
+    auto other = lines;
+    other.back().replace(other.back().find("\"when\":"), 9, "\"when\":2");
+    write_lines(one / "history", other);
+    expect(read_self(content(one / "self.json"), content(one / "history")).has_value() && why(read_given(one)).contains("says another last line than the history has")) << why(read_given(one));
+    write_lines(one / "history", lines);
+    fs::rename(one / "keys", one / "elsewhere");
+    expect(!read_given(one).has_value());
+    fs::rename(one / "elsewhere", one / "keys");
+    expect(fatal(bring(b, one, "owner").has_value()));
+    expect(eq(b.selves.of("dev")->subject(), a.selves.of("dev")->subject()) && eq(b.selves.keys("dev").value(), a.selves.keys("dev").value()));
+    // It goes on there, by the next of its keys; and another history of the same number that has other keys does not.
+    a.learn("then merge");
+    expect(a.selves.rekey("dev", {}, "owner").has_value() && a.selves.give("dev", two).has_value());
+    const auto further = bring(b, two, "owner");
+    expect(further.has_value() && further->anew) << why(further);
+    a.learn("and push");
+    expect(fatal(a.selves.give("dev", three).has_value()));
+    auto forged = read_given(three);
+    expect(fatal(forged.has_value()));
+    fs::create_directories(a.home.agent("ops"));
+    forged->keys = *a.selves.keys("ops");
+    expect(!b.selves.bring(*forged, "owner").has_value());
+    // A fork says from whom it is, and has a name of its own.
+    expect(fatal(a.selves.fork("dev", "dev2", {}, "owner").has_value()));
+    const auto child = oself::KeyLine::read(*a.selves.keys("dev2"));
+    expect(fatal(child.has_value()));
+    expect(eq(child->statements().front().body["parent"]["name"], a.selves.of("dev")->subject()) && child->name() != a.selves.of("dev")->subject());
+}};
+
 UTest Self__OneIsMadeWhenItIsFirstAskedFor{"Self.OneIsMadeWhenItIsFirstAskedFor", tag{"self"}, clause{"AGENTS-SELF"}, [] {
     Machine    m {"a"};
     const auto self = m.selves.of("dev");
@@ -171,13 +249,13 @@ UTest Self__EachLineSaysWhichOneItFollows{"Self.EachLineSaysWhichOneItFollows", 
     const auto lines = lines_of(m.history());
     expect(fatal(eq(lines.size(), 3uz)));
     // As docs/self.md says it, so that another could write it.
-    expect(eq(Json::parse(lines[0])["before"].get<std::string>(), luban::sha256::hex(nlohmann::json::parse(head).dump())));
-    expect(eq(Json::parse(lines[1])["before"].get<std::string>(), luban::sha256::hex(lines[0])));
-    expect(eq(Json::parse(lines[2])["before"].get<std::string>(), luban::sha256::hex(lines[1])));
+    expect(eq(Json::parse(lines[0])["before"].get<std::string>(), luban::oself::sha256(nlohmann::json::parse(head).dump())));
+    expect(eq(Json::parse(lines[1])["before"].get<std::string>(), luban::oself::sha256(lines[0])));
+    expect(eq(Json::parse(lines[2])["before"].get<std::string>(), luban::oself::sha256(lines[1])));
     expect(eq(Json::parse(lines[1])["n"].get<int>(), 2) && eq(Json::parse(lines[1])["kind"].get<std::string>(), "meaning"));
     const auto self = read_self(head, content(m.history()));
     expect(fatal(self.has_value())) << why(self);
-    expect(eq(self->tip, luban::sha256::hex(lines[2])) && eq(said(*self), (Words{"made", "learnt", "restored"})));
+    expect(eq(self->tip, luban::oself::sha256(lines[2])) && eq(said(*self), (Words{"made", "learnt", "restored"})));
     expect(!m.selves.add("dev", Entry::Kind::fact, "", Json::object()).has_value());
     expect(!m.selves.add("dev", Entry::Kind::fact, "skill", "no object").has_value());
     expect(eq(lines_of(m.history()).size(), 3uz));

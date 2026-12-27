@@ -8,11 +8,12 @@ import mcpplibs.*
 import openkal
 import openkal.*
 import openas
-import luban.sha*
+import luban.oself*
+import openself
 depend nlohmann.json
 depend marzer.tomlplusplus
 depend mcpplibs.*
 depend openkal
 depend openkal-*
 depend openlifa.openas
-depend luban.sha
+depend luban.oself

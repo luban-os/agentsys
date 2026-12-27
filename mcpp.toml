@@ -2,7 +2,7 @@
 [package]
 namespace   = "luban"
 name        = "agentsys"
-version     = "0.1.0"
+version     = "0.2.0"
 description = "The agents of a system: identity, self, body, roster, control, sense"
 license     = "Apache-2.0"
 repo        = "https://github.com/luban-os/agentsys"
@@ -24,12 +24,13 @@ programs = "directory"
 discover = ["tests/**/*.cpp", "!tests/support/**"]
 
 [dependencies]
-mcpplibs.os         = "0.4.22"
+mcpplibs.os         = "0.4.24"
 nlohmann.json       = "3.12.0"
 marzer.tomlplusplus = "3.4.0"
 # Who somebody is, and what kind of consequence something has.
-openlifa.openas     = "0.2.8"
-luban.sha           = { git = "https://github.com/luban-os/base.git", rev = "2ad8b2ba1fb936ed017a5ae544cc93c503692e82" }
+openlifa.openas     = { git = "https://github.com/openlifa/openas.git", rev = "9bc406f9d27440e4b91152d2f8c5e1a75268b830" }
+# Who says something and how that is proved: names, signed statements, the history of a self.
+luban.oself         = { git = "https://github.com/luban-os/oself.git", rev = "9692f0bb802d0d3d6e44ddfb6fb942e8942e7f55" }
 
 # openkal is the only system interface; the implementation is chosen by the target, and an ok image
 # (`<arch>-openkal`) gets its own from its platform.
@@ -43,7 +44,7 @@ mcpplibs.openkal-macos = ">=0.25.3, <0.26.0"
 mcpplibs.openkal-windows = ">=0.24.1, <0.25.0"
 
 [target.'cfg(os = "openkal")']
-platform = "openkal-platform@0.33.14"
+platform = "openkal-platform@0.34.1"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"

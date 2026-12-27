@@ -145,7 +145,7 @@ std::expected<void, Problems>        remove_skill(const std::filesystem::path& i
 module :private;
 
 import luban.agentsys.written;
-import luban.sha.sha256;
+import luban.oself;
 import mcpplibs.os.fs;
 
 namespace luban::agentsys {
@@ -300,7 +300,7 @@ std::string digest_of_files(const Files& all) {
         one += std::format("{}{}{}{}", name, '\0', bytes.size(), '\0');
         one += bytes;
     }
-    return luban::sha256::hex(one);
+    return oself::sha256(one);
 }
 
 struct Read {
