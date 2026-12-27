@@ -124,6 +124,8 @@ std::expected<void, std::string> write_file(const std::filesystem::path& file, s
     std::error_code ignored;    // writing says what is wrong
     std::filesystem::create_directories(file.parent_path(), ignored);
     if (const auto written = os::fs::write_atomic(file, text); !written) return std::unexpected(written.error().message());
+    // Whoever is told that it is kept forgets it: its name is to outlast the loss of power as well.
+    if (const auto named = os::fs::sync(file.parent_path().empty() ? "." : file.parent_path()); !named) return std::unexpected(named.error().message());
     return {};
 }
 
