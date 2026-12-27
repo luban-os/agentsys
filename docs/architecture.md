@@ -85,6 +85,8 @@ Others, in `agents.cppm`, where the system brings a `Network`:
 3. A matter that ends is a dealing: kept, the allowance of its class doubles, up to `trusts`; failed, it halves; disputed, it is
    none, and whoever made the two known to each other is known for that. What cannot be taken back or goes outside is
    allowed by a word only. Another who answers for somebody begins again.
+4. `work-place` gives what one did in public as it lies beside the work (`Network::place`, openanet 5.8). It is said already: only
+   where one is written to is told by it, so it is one's own to do.
 
 A self that is carried or forked, in `self.cppm`:
 
