@@ -156,7 +156,7 @@ const Allowance* covers(const Relation& relation, std::string_view about) {
 bool within(const Relation& relation, std::string_view about, openas::Effect effect, std::int64_t now) {
     const auto* a = covers(relation, about);
     if (!a || effect > a->effect) return false;
-    return std::cmp_less(std::ranges::count_if(relation.dealings, [&](const Dealing& d) { return now - d.when < kPeriod && is_beneath(d.about, a->about); }), a->times);
+    return std::cmp_less(std::ranges::count_if(relation.dealings, [&](const Dealing& d) { return std::abs(now - d.when) < kPeriod && is_beneath(d.about, a->about); }), a->times);
 }
 
 Result<std::vector<Relation>> Relations::all(std::string_view agent) const {

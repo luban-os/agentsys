@@ -405,7 +405,7 @@ void Control::come(const Due& due) {
 std::uint32_t Control::today(const std::string& name) {
     constexpr std::int64_t kDay = std::chrono::milliseconds{std::chrono::days{1}}.count();
     const auto self = selves_.of(name);
-    return !self ? 0 : static_cast<std::uint32_t>(std::ranges::count_if(self->history, [&](const Entry& e) { return (e.what == "began" || e.what == "woke") && now() - e.when < kDay; }));
+    return !self ? 0 : static_cast<std::uint32_t>(std::ranges::count_if(self->history, [&](const Entry& e) { return (e.what == "began" || e.what == "woke") && std::abs(now() - e.when) < kDay; }));    // later ones are of a clock that was ahead
 }
 
 // Under the lock.
