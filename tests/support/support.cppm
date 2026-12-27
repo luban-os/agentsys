@@ -162,6 +162,7 @@ public:
     Answer did(std::string_view subject, const Json& work) override { return done.emplace_back(subject, work), Json::object(); }
     Answer attest(std::string_view subject, const Json& says) override { return attested.emplace_back(subject, says), Json::object(); }
     Answer record(std::string_view subject) override { return records[std::string{subject}]; }
+    Answer place(std::string_view subject) override { return Json{{"cards", std::format("the card of {}", subject)}}; }
     Answer known(std::string_view subject) override {
         const auto it = knows.find(std::string{subject});
         return it == knows.end() ? Json::object() : it->second;

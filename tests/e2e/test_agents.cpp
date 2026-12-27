@@ -620,6 +620,12 @@ E2E Agents__TheyAgreeWithOthersByWhatTheySay{"Agents.TheyAgreeWithOthersByWhatTh
     t.said("work-did", {{"what", "x"}, {"hidden", true}}, dev);
     expect(eq(judged.back(), std::pair{std::string{"work.note"}, true}));
     expect(!t.ask("work-did", {{"what", "x"}}, dev) && !t.ask("work-attest", {{"work", matter}, {"says", "seen"}}, dev) && eq(net.done.size(), 1uz));
+    // What it did in public lies beside the work, with where it is written to; nobody else says so for it.
+    expect(eq(t.said("work-place", {}, dev)["cards"], "the card of " + me) && eq(judged.back(), std::pair{std::string{"work.place"}, true}));
+    expect(!t.ask("work-place", {{"agent", "dev"}}, agent("ops", 4)));
+    // Who is drawn from is said by the names others read.
+    t.said("matter-say", {{"kind", "propose"}, {"to", {"ops"}}, {"body", {{"what", "x"}, {"draw", {{"from", {"ada"}}, {"one_in", 1}}}}}}, dev);
+    expect(eq(net.said.back().second["body"]["draw"]["from"], Json{ada}));
     // Its keys are not its own to change.
     expect(!t.ask("agent-rekey", {{"name", "dev"}}, dev));
     t.system.judging = [](const Asker&, const Would&) -> Result<void> { return {}; };

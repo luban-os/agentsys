@@ -28,6 +28,9 @@ public:
     virtual Answer attest(std::string_view subject, const Json& says) = 0;
     // What somebody did, as far as that is known here, and how each of it stands.
     virtual Answer record(std::string_view subject) = 0;
+    // What it did in public, what others found of that, its open tasks and the card by which it is written to, as they lie beside
+    // the work itself (openanet 5.8): each file's text by its name.
+    virtual Answer place(std::string_view subject) = 0;
     // What is known of somebody: what they call themselves, who answers for them, and whether they can be reached.
     virtual Answer known(std::string_view subject) = 0;
     // Something of one of this system is another now that others know of it: its keys, what it is called.

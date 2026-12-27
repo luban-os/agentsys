@@ -64,7 +64,7 @@ constexpr Ask kAsks[] = {
     {"mine", {}}, {"as", {}}, {"agents", {}}, {"agent-new", "agent.new"}, {"agent-set", "agent.set"}, {"agent-remove", "agent.remove"}, {"agent-tell", "agent.tell"},
     {"agent-fork", "agent.fork"}, {"agent-export", "agent.export"}, {"agent-import", "agent.import"}, {"agent-history", {}},
     {"agent-keys", {}}, {"agent-rekey", "agent.rekey"}, {"relations", {}}, {"relation-set", "relation.set"}, {"relation-forget", "relation.forget"},
-    {"matters", {}}, {"matter-say", {}}, {"tasks", {}}, {"works", {}}, {"work-did", "work.publish"}, {"work-attest", "work.attest"},
+    {"matters", {}}, {"matter-say", {}}, {"tasks", {}}, {"works", {}}, {"work-did", "work.publish"}, {"work-attest", "work.attest"}, {"work-place", "work.place"},
     {"want", "agent.admin"}, {"notify", {}}, {"notices", {}}, {"sessions", {}},
     {"recall", "memory.recall"}, {"cases", "memory.recall"}, {"remember", "memory.remember"}, {"useful", "memory.remember"}, {"forget", "memory.forget"},
     {"skills", {}}, {"skill-new", "skill.new"}, {"skill-check", "skill.check"}, {"skill-run", "skill.run"}, {"skill-share", "skill.share"},
@@ -167,12 +167,14 @@ struct Agents::All {
             if (!r.called.empty()) words.emplace(r.name, r.called);
         const auto add = [&](Json& one) {
             if (!one.is_object() || one.contains("who")) return;
-            for (const auto* whose : {"with", "from"})
+            for (const auto* whose : {"with", "from", "name"})
                 if (const auto it = one.find(whose); it != one.end() && it->is_string())
                     if (const auto word = words.find(it->get_ref<const std::string&>()); word != words.end()) one["who"] = word->second;
         };
         if (said.is_array()) for (auto& one : said) add(one);
-        else if (add(said); said.contains("said")) for (auto& one : said["said"]) add(one);
+        else if (add(said); true)
+            for (const auto* list : {"said", "drawn"})
+                if (said.contains(list)) for (auto& one : said[list]) add(one);
         return said;
     }
     // Asked for whoever writes from outside, as often as they like: all are looked at once in a while.
@@ -449,6 +451,11 @@ Answer Agents::All::others(std::string_view asked, const std::string& name, cons
         return whom(name, word).and_then([&](const std::string& is) { return network_->record(is); });
     }
     if (asked == "matter-say") return agree(name, with, who);
+    if (asked == "work-place") {
+        // It was said to everybody already, but for where one is written to.
+        if (const auto yes = system_.judge(who, {.verb = verb_of(asked), .place = place_of(name), .own = own, .named = called, .what = std::format("write down where {} is written to, beside what it did in public", called)}); !yes) return std::unexpected(yes.error());
+        return network_->place(subject);
+    }
     // What is public stays public; what is told of another's work is told to everybody.
     const auto what = asked == "work-did" ? std::format("{} a work of {}: {}", with.value("hidden", false) ? "note" : "publish", called, word_of(with.dump(-1, ' ', false, Json::error_handler_t::replace)))
                                           : std::format("say of the work {} that it was {}", with.value("work", std::string{}), word_of(with.value("says", std::string{})));
@@ -499,6 +506,13 @@ Answer Agents::All::agree(const std::string& name, const Json& with, const Asker
     auto what  = with;
     what["to"] = to;
     what["in"] = in;
+    // Of whom one is drawn who does it again (openanet 5.7): by their names, as others read them.
+    if (kind == "propose" && what["body"].is_object() && what["body"].contains("draw"))
+        for (auto& one : what["body"]["draw"]["from"]) {
+            const auto is = whom(name, one.get<std::string>());
+            if (!is) return std::unexpected(is.error());
+            one = *is;
+        }
     auto said  = network_->say(subject, what);
     // The giver says how it went: what follows from it for the other is noted by this one.
     if (said && kind == "close" && !to.empty()) {
