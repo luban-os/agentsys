@@ -598,7 +598,8 @@ E2E Agents__TheyAgreeWithOthersByWhatTheySay{"Agents.TheyAgreeWithOthersByWhatTh
     net.matters_["1111"] = {{"matter", matter}, {"with", ada}, {"about", "code.fix"}, {"effect", "reversible"}};
     net.knows[ada]       = {{"answers", "x"}};
     t.said("matter-say", {{"kind", "close"}, {"in", "1111"}, {"body", {{"outcome", "accepted"}}}}, dev);
-    expect(within && eq(net.said.back().second["in"], matter)) << "by how its name begins: it is said of the whole one";
+    expect(within && eq(net.said.back().second["in"], matter) && eq(net.said.back().second["to"], Json{ada})) << "by how its name begins: it is said of the whole one";
+    expect(eq(t.said("matters", {{"matter", "1111"}}, dev)["who"], "ada")) << "by the word it has for them";
     const auto known = t.said("relations", {{"whom", "ada"}}, dev);
     expect(eq(known["dealings"].size(), 1uz) && eq(known["dealings"][0]["matter"], matter) && eq(known["allowances"][0]["times"], 1) && eq(known["known"]["answers"], "x")) << known.dump();
     expect(!t.ask("matter-say", asks, dev).has_value()) << "it was used up by the one that let it";

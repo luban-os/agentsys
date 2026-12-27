@@ -160,6 +160,21 @@ struct Agents::All {
         if (*known) return (*known)->name;
         return refused(word, "is nobody that is known by this word", "the name of the subject, 64 digits; luban relation set gives them a word");
     }
+    // What an agent calls those it has to do with, beside their names.
+    Json with_words_for(const std::string& name, Json said) {
+        std::map<std::string, std::string, std::less<>> words;
+        for (const auto& r : relations_.all(name).value_or(std::vector<Relation>{}))
+            if (!r.called.empty()) words.emplace(r.name, r.called);
+        const auto add = [&](Json& one) {
+            if (!one.is_object() || one.contains("who")) return;
+            for (const auto* whose : {"with", "from"})
+                if (const auto it = one.find(whose); it != one.end() && it->is_string())
+                    if (const auto word = words.find(it->get_ref<const std::string&>()); word != words.end()) one["who"] = word->second;
+        };
+        if (said.is_array()) for (auto& one : said) add(one);
+        else if (add(said); said.contains("said")) for (auto& one : said["said"]) add(one);
+        return said;
+    }
     // Asked for whoever writes from outside, as often as they like: all are looked at once in a while.
     bool related(std::string_view subject) {
         const std::scoped_lock held{relating_};
@@ -426,8 +441,8 @@ Answer Agents::All::others(std::string_view asked, const std::string& name, cons
     if (!network_) return refused("this system", "has no network of agents");
     const auto subject = subject_of(name);
     if (subject.empty() && !name.empty()) return refused(called, "has no name to sign by: this system keeps no keys for it");
-    if (asked == "matters") return network_->matters(subject, with.value("matter", std::string{}));
-    if (asked == "tasks") return network_->tasks(with.value("about", std::vector<std::string>{}));
+    if (asked == "matters") return network_->matters(subject, with.value("matter", std::string{})).transform([&](Json said) { return with_words_for(name, std::move(said)); });
+    if (asked == "tasks") return network_->tasks(with.value("about", std::vector<std::string>{})).transform([&](Json said) { return with_words_for(name, std::move(said)); });
     if (asked == "works") {
         const auto word = with.value("whom", std::string{});
         if (word.empty()) return network_->record(subject);
@@ -453,12 +468,12 @@ Answer Agents::All::agree(const std::string& name, const Json& with, const Asker
     std::vector<std::string> to;
     std::string              about, in = digest;
     auto                     effect = openas::Effect::reversible;
+    for (const auto& word : with.value("to", std::vector<std::string>{})) {
+        auto is = whom(name, word);
+        if (!is) return std::unexpected(is.error());
+        to.push_back(std::move(*is));
+    }
     if (digest.empty()) {
-        for (const auto& word : with.value("to", std::vector<std::string>{})) {
-            auto is = whom(name, word);
-            if (!is) return std::unexpected(is.error());
-            to.push_back(std::move(*is));
-        }
         if (to.empty() && kind != "propose") return refused("what is said", "is to nobody", "whom it is to, or the matter it is in");
         if (const auto body = with.find("body"); body != with.end() && body->is_object() && body->contains("class"))
             about = (*body)["class"].get<std::vector<std::string>>() | std::views::join_with('.') | std::ranges::to<std::string>();
@@ -466,7 +481,8 @@ Answer Agents::All::agree(const std::string& name, const Json& with, const Asker
         const auto matter = network_->matters(subject, digest);
         if (!matter) return std::unexpected(matter.error());
         in = matter->value("matter", digest);    // whole, where its beginning was said
-        if (const auto other = matter->value("with", std::string{}); !other.empty()) to.push_back(other);
+        // Of an open task there is one matter with each who takes it: whoever gave it says which.
+        if (const auto other = matter->value("with", std::string{}); to.empty() && !other.empty()) to.push_back(other);
         about  = matter->value("about", std::string{});
         effect = openas::read_effect(matter->value("effect", std::string{"reversible"}));
     }
@@ -481,7 +497,7 @@ Answer Agents::All::agree(const std::string& name, const Json& with, const Asker
                                                                  in.empty() ? std::string{} : std::format(" in {}", in.substr(0, 12)), word_of(with.value("body", Json::object()).dump(-1, ' ', false, Json::error_handler_t::replace)))}); !yes)
         return std::unexpected(yes.error());
     auto what  = with;
-    what["to"] = in.empty() ? to : std::vector<std::string>{};
+    what["to"] = to;
     what["in"] = in;
     auto said  = network_->say(subject, what);
     // The giver says how it went: what follows from it for the other is noted by this one.
