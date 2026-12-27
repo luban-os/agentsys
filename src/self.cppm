@@ -214,14 +214,22 @@ bool there(const fs::path& at) {
     return fs::exists(fs::symlink_status(at, none));
 }
 
-// The directories that are beside the agents of what was being built for one, or replaced.
+// Where what is being built for an agent, or was replaced of it, lies: beside all of them, in a place for each, so that nobody
+// looks through thousands for one.
+fs::path              all_beside(const Home& home) { return home.agents() / ".beside"; }
+fs::path              beside(const Home& home, std::string_view name) { return all_beside(home) / name; }
 std::vector<fs::path> left_beside(const Home& home, std::string_view name) {
-    const auto            begins = std::format(".{}.", name);
     std::vector<fs::path> out;
     std::error_code       none;
-    for (const auto& one : fs::directory_iterator{home.agents(), none})
-        if (one.path().filename().string().starts_with(begins)) out.push_back(one.path());
+    for (const auto& one : fs::directory_iterator{beside(home, name), none}) out.push_back(one.path());
     return out;
+}
+// It is no longer needed, nor is the place, once nothing is in it.
+void drop(const Home& home, std::string_view name, const fs::path& built) {
+    std::error_code none;
+    fs::remove_all(built, none);
+    fs::remove(beside(home, name), none);
+    fs::remove(all_beside(home), none);
 }
 
 // Where a part was moved aside for the new one, and the process ended before that was there, the new one takes the
@@ -240,7 +248,7 @@ Result<void> finish_replacing(const Home& home, std::string_view name) {
             const bool whole = there(anew) && (part != "self" || stored_in(anew));
             if (const auto moved = disk::rename(whole ? anew : old, at, false); !moved) return refused(at.string(), moved.error().message());
         }
-        if (begun) fs::remove_all(left, none);    // each part is in its place
+        if (begun) drop(home, name, left);    // each part is in its place
     }
     return {};
 }
@@ -275,16 +283,16 @@ Json cleaned(System& system, Json json) {
     return json;
 }
 
-// A directory beside the agents to build in; its name begins with a dot, so that it is none of them.
+// A directory to build in.
 Result<fs::path> aside(const Home& home, std::string_view name) {
     std::error_code wrong;
-    fs::create_directories(home.agents(), wrong);
     // What one that was ended left there is a copy, or was replaced, once nothing of the agent is only there.
     if (const auto done = finish_replacing(home, name); !done) return std::unexpected(done.error());
     for (const auto& one : left_beside(home, name)) fs::remove_all(one, wrong);
     wrong.clear();
+    fs::create_directories(beside(home, name), wrong);
     for (int n = 0; n < 100 && !wrong; ++n)
-        if (auto at = home.agents() / std::format(".{}.{}.{}", name, now(), n); fs::create_directory(at, wrong)) return at;
+        if (auto at = beside(home, name) / std::format("{}.{}", now(), n); fs::create_directory(at, wrong)) return at;
     return refused(home.agents().string(), wrong ? wrong.message() : "has no name free for a directory to work in");
 }
 
@@ -299,9 +307,9 @@ Result<void> put_in_place(const Home& home, std::string_view name, const fs::pat
     const auto      to = home.agent(name);
     std::error_code wrong;
     const auto      type = fs::symlink_status(to, wrong).type();
-    const auto      drop = [&](std::string why) {
+    const auto      fails = [&](std::string why) {
         // What is not back in its place is all there is of it, and stays until it is.
-        if (finish_replacing(home, name)) fs::remove_all(built, wrong);
+        if (finish_replacing(home, name)) drop(home, name, built);
         return refused(to.string(), std::move(why));
     };
     const auto step = [&](auto moved) {
@@ -309,10 +317,11 @@ Result<void> put_in_place(const Home& home, std::string_view name, const fs::pat
         return moved;
     };
     if (type == fs::file_type::not_found) {
-        if (const auto moved = step(disk::rename(built, to, false)); !moved) return drop(moved.error().message());
+        if (const auto moved = step(disk::rename(built, to, false)); !moved) return fails(moved.error().message());
+        drop(home, name, built);
         return {};
     }
-    if (type != fs::file_type::directory) return drop("is a link, or no directory");
+    if (type != fs::file_type::directory) return fails("is a link, or no directory");
     for (const auto part : kInOrder) {
         const auto anew = built / part, old = to / part;
         if (!there(anew) || (part == "agent.toml" && there(old))) continue;    // a definition that is here stays
@@ -320,11 +329,11 @@ Result<void> put_in_place(const Home& home, std::string_view name, const fs::pat
         if (there(old)) {
             // Where two names cannot be swapped in one step, the old one is moved aside first.
             if (steps.exchanges && step(disk::exchange(anew, old))) continue;
-            if (const auto moved = step(disk::rename(old, kept, false)); !moved) return drop(moved.error().message());
+            if (const auto moved = step(disk::rename(old, kept, false)); !moved) return fails(moved.error().message());
         }
-        if (const auto moved = step(disk::rename(anew, old, false)); !moved) return static_cast<void>(disk::rename(kept, old, false)), drop(moved.error().message());
+        if (const auto moved = step(disk::rename(anew, old, false)); !moved) return static_cast<void>(disk::rename(kept, old, false)), fails(moved.error().message());
     }
-    fs::remove_all(built, wrong);
+    drop(home, name, built);
     return {};
 }
 
@@ -594,13 +603,16 @@ Result<Given> read_given(const std::filesystem::path& directory) {
 
 Selves::Selves(Home home, System& system, Steps steps) : home_(std::move(home)), system_(system), steps_(std::move(steps)) {
     // What cannot be finished now is said when that agent is asked for.
-    for (const auto& name : agents_of(home_)) static_cast<void>(finish_replacing(home_, name));
+    std::vector<std::string> begun;
+    std::error_code          none;
+    for (const auto& one : fs::directory_iterator{all_beside(home_), none}) begun.push_back(one.path().filename().string());
+    for (const auto& name : begun)
+        if (is_agents_name(name)) static_cast<void>(finish_replacing(home_, name));
 }
 
 void Selves::removed(std::string_view name) {
-    const auto      held = hold();
-    std::error_code ignored;
-    for (const auto& one : left_beside(home_, name)) fs::remove_all(one, ignored);
+    const auto held = hold();
+    drop(home_, name, beside(home_, name));
 }
 
 Result<Self> Selves::of(std::string_view name, std::string_view by) {
@@ -667,8 +679,7 @@ Result<Self> Selves::fork(std::string_view parent, std::string_view name, const 
         if (done) done = pass_skills(home_, parent, name, passing, *built);
     }
     if (!done) {
-        std::error_code ignored;
-        fs::remove_all(*built, ignored);
+        drop(home_, name, *built);
         return std::unexpected(done.error());
     }
     if (auto placed = put_in_place(home_, name, *built, steps_); !placed) return std::unexpected(placed.error());
@@ -737,8 +748,7 @@ Result<Brought> Selves::bring(const Given& given, std::string_view by, std::stri
     const auto built = aside(home_, to);
     if (!built) return std::unexpected(built.error());
     if (auto done = write_brought(home_, given, history, to, *built); !done) {
-        std::error_code ignored;
-        fs::remove_all(*built, ignored);
+        drop(home_, to, *built);
         return std::unexpected(done.error());
     }
     if (auto placed = put_in_place(home_, to, *built, steps_); !placed) return std::unexpected(placed.error());

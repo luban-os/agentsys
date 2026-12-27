@@ -722,7 +722,7 @@ UTest Carry__OneThatWasEndedIsBroughtByBringingItAgain{"Carry.OneThatWasEndedIsB
     expect(fatal(b.selves.give("dev", temp_dir() / "two").has_value()));
     // Ended after the skills and the memory were put in place, and before the self was: what it built is still there.
     write(a.home.memory("dev"), content(temp_dir() / "two/memory.json"));
-    fs::create_directories(a.home.agents() / ".dev.1.0/self");
+    fs::create_directories(a.home.agents() / ".beside/dev/1.0/self");
     expect(eq(a.selves.of("dev")->history.size(), 2uz)) << "it is who it was";
     const auto again = bring(a, temp_dir() / "two", "owner");
     expect(fatal(again.has_value())) << why(again);
@@ -742,7 +742,7 @@ UTest Carry__WhereTheNewOneIsNotWholeTheOldOneComesBack{"Carry.WhereTheNewOneIsN
     Machine a {"a"};
     a.learn("fetch first");
     const auto history = content(a.history());
-    const auto left    = a.home.agents() / ".dev.1.0";
+    const auto left    = a.home.agents() / ".beside/dev/1.0";
     fs::create_directories(left);
     fs::rename(a.home.self("dev"), left / "self.was");
     write(left / "self/self.json", "{}");

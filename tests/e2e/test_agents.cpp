@@ -406,7 +406,7 @@ E2E Agents__NothingOfARemovedOneComesBack{"Agents.NothingOfARemovedOneComesBack"
     t.said("agent-new", {{"name", "dev"}});
     const auto number = t.said("agent-history", {{"name", "dev"}})["number"];
     // As one that was ended while it replaced the self left it.
-    const auto left = t.home.agents() / ".dev.1.0";
+    const auto left = t.home.agents() / ".beside/dev/1.0";
     fs::create_directories(left);
     fs::copy(t.home.self("dev"), left / "self.was", fs::copy_options::recursive);
     t.said("agent-remove", {{"name", "dev"}});
