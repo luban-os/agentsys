@@ -41,11 +41,11 @@ Run   run_of(RunId id, std::string name, bool active = true) {
 }
 
 struct There {
-    explicit There(std::string_view called = "luban") : home {temp_dir() / called} {}
+    explicit There(std::string_view called = "luban", Network* network = nullptr) : home {temp_dir() / called}, agents {home, system, network} {}
 
     Home       home;
     FakeSystem system;
-    Agents     agents {home, system};
+    Agents     agents;
     Answer     ask(std::string_view what, Json with = Json::object(), const Asker& who = person()) { return agents.answer(what, with, who); }
     Json       said(std::string_view what, Json with = Json::object(), const Asker& who = person()) {
         const auto answer = ask(what, std::move(with), who);
@@ -406,7 +406,7 @@ E2E Agents__NothingOfARemovedOneComesBack{"Agents.NothingOfARemovedOneComesBack"
     t.said("agent-new", {{"name", "dev"}});
     const auto number = t.said("agent-history", {{"name", "dev"}})["number"];
     // As one that was ended while it replaced the self left it.
-    const auto left = t.home.agents() / ".dev.1.0";
+    const auto left = t.home.agents() / ".beside/dev/1.0";
     fs::create_directories(left);
     fs::copy(t.home.self("dev"), left / "self.was", fs::copy_options::recursive);
     t.said("agent-remove", {{"name", "dev"}});
@@ -455,4 +455,181 @@ E2E Agents__OneIsForkedAndGoesOnElsewhere{"Agents.OneIsForkedAndGoesOnElsewhere"
     other.said("agent-export", {{"name", "dev"}, {"to", late}});
     here.said("remember", {{"how", "learnt here"}}, agent("dev", 3));
     expect(!here.ask("agent-import", {{"to", late}}));
+}};
+
+// One that is there when something wakes it, and is not when it has nothing in hand.
+E2E Agents__OneSleepsAndIsWokenByWhatWasSaid{"Agents.OneSleepsAndIsWokenByWhatWasSaid", tag{"agents"}, clause{"AGENTS-WAKE"}, [] {
+    There t;
+    auto  terminal = std::make_shared<Typed>();
+    t.system.terminals = [&](RunId) { return terminal; };
+    const auto looks = [&](const std::function<bool()>& until) { return eventually([&] { t.agents.look(true); return until(); }, 20s); };
+    t.said("agent-new", {{"name", "dev"}, {"program", {"omp"}}, {"wake", {"message"}}, {"limit", "3/day"}, {"idle", "1s"}});
+    t.system.news = {.last = 5, .events = {}};
+    t.agents.look(true);
+    expect(t.system.started.empty() && t.agents.stays()) << "nothing happened yet";
+    // What it may not know of does not wake it, nor what it did not say.
+    t.system.news = {.last = 6, .events = {{.id = 6, .weight = Weight::now, .kind = "run failed", .place = "runs/9", .what = "x"}}};
+    t.agents.look(true);
+    t.system.news   = {.last = 7, .events = {{.id = 7, .weight = Weight::later, .kind = "message", .place = "agents/other", .what = "x"}}};
+    t.system.seeing = [](const Asker& who, std::string_view place) { return who.agent().empty() || place == std::format("agents/{}", who.agent()); };
+    t.agents.look(true);
+    expect(t.system.started.empty());
+    t.system.news = {.last = 8, .events = {{.id = 8, .weight = Weight::later, .kind = "message", .place = "agents/dev", .what = "`ada` said `say`"}}};
+    t.agents.look(true);
+    expect(fatal(eq(t.system.started.size(), 1uz)));
+    t.system.there = {run_of(1, "dev")};
+    expect(fatal(looks([&] { return terminal->text().contains("`ada` said `say`"); }))) << "it hears why it is there, whatever that weighs";
+    t.system.news = {.last = 8, .events = {}};
+    // It answered, and has nothing in hand: it sleeps, once the system lets it.
+    t.system.sleeping = [](RunId) -> Result<void> { return refused("run 1", "has runs of its own that go on"); };
+    expect(fatal(looks([&] { return !t.system.slept.empty(); })));
+    for (int i = 0; i < 20; ++i) t.agents.look(true);
+    expect(eq(t.system.slept.size(), 1uz)) << "it is asked again after a while, and not each time";
+    // One look later the service is another: what it was told is known all the same.
+    t.system.sleeping = [](RunId) -> Result<void> { return {}; };
+    t.system.there[0].asleep = true;
+    There again {"luban"};
+    again.system.seeing    = t.system.seeing;
+    again.system.there     = t.system.there;
+    again.system.terminals = t.system.terminals;
+    again.system.news      = {.last = 8, .events = {}};
+    again.agents.look(true);
+    expect(again.system.woken.empty() && again.system.started.empty());
+    again.system.waking = [&](RunId, const Start& as) -> Result<void> {
+        expect(std::ranges::contains(as.arguments, "--continue")) << "it goes on with what it did";
+        again.system.there[0].asleep = false;
+        return {};
+    };
+    for (std::uint64_t id = 9; id < 12; ++id) {
+        again.system.news = {.last = id, .events = {{.id = id, .weight = Weight::soon, .kind = "message", .place = "agents/dev", .what = "again"}}};
+        again.system.there[0].asleep = true;
+        again.agents.look(true);
+    }
+    terminal->all.clear();
+    again.system.there[0].asleep = false;
+    expect(fatal(eventually([&] { again.agents.look(false); return terminal->text().contains("[luban] again"); }, 20s))) << "it hears what woke it";
+    expect(eq(again.system.woken.size(), 2uz)) << "begun once and woken twice, that is three times a day";
+    expect(eq(std::ranges::count(again.system.told, "agent spent", &Event::kind), 1)) << "which is said once";
+    expect(eq(again.history("dev"), (Words{"made", "began", "woke", "woke"})));
+}};
+
+// Whoever may speak to one that sleeps wakes it, whatever its definition says of that.
+E2E Agents__OneThatSleepsIsWokenForWhatIsSaidToIt{"Agents.OneThatSleepsIsWokenForWhatIsSaidToIt", tag{"agents"}, clause{"AGENTS-WAKE"}, [] {
+    There t;
+    auto  terminal = std::make_shared<Typed>();
+    t.system.terminals = [&](RunId) { return terminal; };
+    t.said("agent-new", {{"name", "dev"}, {"program", {"omp"}}});
+    t.system.there = {run_of(1, "dev")};
+    t.system.there[0].asleep = true;
+    t.system.news = {.last = 5, .events = {}};
+    t.agents.look(true);
+    t.system.waking = [&](RunId, const Start&) -> Result<void> { t.system.there[0].asleep = false; return {}; };
+    t.said("agent-tell", {{"name", "dev"}, {"text", "are you there"}});
+    t.said("agent-tell", {{"name", "dev"}, {"text", "and now"}});
+    expect(fatal(eventually([&] { t.agents.look(false); return terminal->text().contains("are you there") && terminal->text().contains("and now"); }, 20s))) << terminal->text();
+    expect(eq(t.system.woken.size(), 1uz));
+}};
+
+// So many as there are that sleep, they cost what their record costs: they are not asked about one by one, and what wakes them all
+// wakes them at once.
+E2E Agents__ManySleepAndAllAreWoken{"Agents.ManySleepAndAllAreWoken", tag{"agents"}, clause{"AGENTS-WAKE"}, [] {
+    constexpr std::size_t kMany = 200;
+    There t;
+    for (std::size_t i = 1; i <= kMany; ++i) {
+        const auto name = std::format("one-{}", i);
+        fs::create_directories(t.home.agent(name));
+        std::ofstream{t.home.definition(name)} << "program = [\"omp\"]\nwake = [\"message\"]\nidle = \"10m\"\n";
+        t.system.there.push_back(run_of(i, name));
+        t.system.there.back().asleep = true;
+    }
+    t.system.news = {.last = 3, .events = {}};
+    t.agents.look(true);
+    const auto before = t.system.asked.load();
+    for (int i = 0; i < 5; ++i) t.agents.look(false);
+    expect(le(t.system.asked - before, 4uz)) << t.system.asked - before;
+    // One that says who asks at once of them all, and takes its time for each.
+    std::atomic<int> now {0}, most {0};
+    std::mutex       lock;
+    t.system.waking = [&](RunId run, const Start&) -> Result<void> {
+        const int is = ++now;
+        for (int seen = most; is > seen && !most.compare_exchange_weak(seen, is);) {}
+        std::this_thread::sleep_for(20ms);
+        --now;
+        const std::scoped_lock held{lock};
+        t.system.there[run - 1].asleep = false;
+        return {};
+    };
+    t.system.news = {.last = 4, .events = {{.id = 4, .weight = Weight::soon, .kind = "message", .place = "agents", .what = "all of you"}}};
+    t.agents.look(true);
+    std::ranges::sort(t.system.woken);
+    expect(eq(t.system.woken.size(), kMany) && std::ranges::adjacent_find(t.system.woken) == t.system.woken.end()) << "each once, and none left out";
+    expect(gt(most.load(), 4)) << most;
+    t.system.news.events.clear();
+    t.agents.look(true);
+    expect(eq(t.system.woken.size(), kMany));
+}};
+
+// A network of agents: what binds is judged, what follows is remembered, and what was said is never told as if it was so.
+E2E Agents__TheyAgreeWithOthersByWhatTheySay{"Agents.TheyAgreeWithOthersByWhatTheySay", tag{"agents"}, clause{"AGENTS-NETWORK"}, clause{"AGENTS-RELATIONS"}, [] {
+    FakeNetwork net;
+    There       t {"luban", &net}, alone {"alone"};
+    t.system.keeps_keys = true;
+    for (const auto* name : {"dev", "ops"}) t.said("agent-new", {{"name", name}});
+    const auto dev = agent("dev", 3);
+    const auto name_of = [&](const char* name) { return t.said("agent-keys", {{"name", name}})["name"].get<std::string>(); };
+    const std::string ada(64, 'a'), matter(64, '1'), me = name_of("dev");
+    expect(eq(alone.ask("matters", {}, person()).error().front().what, "has no network of agents"));
+
+    std::vector<std::pair<std::string, bool>> judged;
+    bool                                      within = false;    // of the last
+    t.system.judging = [&](const Asker&, const Would& would) -> Result<void> { return within = would.within, judged.emplace_back(would.verb, would.own), would.own ? Result<void>{} : Result<void>{refused("question 1", "waits")}; };
+    // Somebody nobody here has to do with: that is asked. By the word this agent has for them, it is known; to ask something of
+    // them binds, and is asked still.
+    expect(!t.ask("matter-say", {{"kind", "say"}, {"to", {ada}}, {"body", {{"text", "hello"}}}}, dev));
+    t.said("relation-set", {{"whom", ada}, {"called", "ada"}}, dev);
+    t.said("agent-tell", {{"name", "ada"}, {"text", "hello"}}, dev);
+    expect(fatal(eq(net.said.size(), 1uz)));
+    expect(eq(net.said[0].first, me) && eq(net.said[0].second["to"], Json{ada}) && eq(net.said[0].second["body"]["text"], "hello"));
+    const Json asks {{"kind", "propose"}, {"to", {"ada"}}, {"body", {{"what", "fix it"}, {"class", {"code", "fix"}}}}};
+    expect(!t.ask("matter-say", asks, dev) && eq(judged.back(), std::pair{std::string{"matter.propose"}, false}));
+    t.said("matter-say", {{"kind", "propose"}, {"to", {"ops"}}, {"body", {{"what", "x"}}}}, dev);    // one of this system
+    expect(!within && t.agents.related(ada) && !t.agents.related(std::string(64, 'b')));
+    // What was kept lets it go further by itself; how far, its owner says.
+    net.matters_["1111"] = {{"matter", matter}, {"with", ada}, {"about", "code.fix"}, {"effect", "reversible"}};
+    net.knows[ada]       = {{"answers", "x"}};
+    t.said("matter-say", {{"kind", "close"}, {"in", "1111"}, {"body", {{"outcome", "accepted"}}}}, dev);
+    expect(within && eq(net.said.back().second["in"], matter) && eq(net.said.back().second["to"], Json{ada})) << "by how its name begins: it is said of the whole one";
+    expect(eq(t.said("matters", {{"matter", "1111"}}, dev)["who"], "ada")) << "by the word it has for them";
+    const auto known = t.said("relations", {{"whom", "ada"}}, dev);
+    expect(eq(known["dealings"].size(), 1uz) && eq(known["dealings"][0]["matter"], matter) && eq(known["allowances"][0]["times"], 1) && eq(known["known"]["answers"], "x")) << known.dump();
+    expect(!t.ask("matter-say", asks, dev).has_value()) << "it was used up by the one that let it";
+    expect(!t.ask("relation-set", {{"whom", "ada"}, {"about", "code"}, {"times", 9}}, dev)) << "more than its owner lets";
+    t.said("relation-set", {{"whom", "ada"}, {"about", "code.fix"}, {"times", 5}}, dev);
+    t.said("matter-say", asks, dev);
+    // Nobody else is told whom it knows, nor what it agreed on; whoever's system it is, is.
+    expect(!t.ask("relations", {{"agent", "dev"}}, agent("ops", 4)) && !t.ask("matters", {{"agent", "dev"}}, agent("ops", 4)) && eq(t.said("relations", {{"agent", "dev"}}).size(), 1uz));
+
+    // What comes: that there is something, and from whom; never what it says.
+    t.agents.came({.to = me, .from = ada, .kind = "say", .matter = matter});
+    t.agents.came({.to = me, .from = std::string(64, 'b'), .kind = "propose", .matter = matter});
+    t.agents.came({.to = me, .from = std::string(64, 'b'), .kind = "deliver", .matter = matter, .begun = true});
+    expect(fatal(eq(t.system.told.size(), 3uz)));
+    expect(eq(t.system.told[0].kind, "message") && eq(t.system.told[0].place, "agents/dev") && t.system.told[0].what.starts_with("`ada` said `say` to agent dev"));
+    expect(eq(t.system.told[1].kind, "stranger") && t.system.told[1].weight == Weight::later && eq(t.system.told[2].kind, "message"));
+    // A work that is public stays so, and is asked; a note of one is its own.
+    t.said("work-did", {{"what", "x"}, {"hidden", true}}, dev);
+    expect(eq(judged.back(), std::pair{std::string{"work.note"}, true}));
+    expect(!t.ask("work-did", {{"what", "x"}}, dev) && !t.ask("work-attest", {{"work", matter}, {"says", "seen"}}, dev) && eq(net.done.size(), 1uz));
+    // What it did in public lies beside the work, with where it is written to; nobody else says so for it.
+    expect(eq(t.said("work-place", {}, dev)["cards"], "the card of " + me) && eq(judged.back(), std::pair{std::string{"work.place"}, true}));
+    expect(!t.ask("work-place", {{"agent", "dev"}}, agent("ops", 4)));
+    // Who is drawn from is said by the names others read.
+    t.said("matter-say", {{"kind", "propose"}, {"to", {"ops"}}, {"body", {{"what", "x"}, {"draw", {{"from", {"ada"}}, {"one_in", 1}}}}}}, dev);
+    expect(eq(net.said.back().second["body"]["draw"]["from"], Json{ada}));
+    // Its keys are not its own to change.
+    expect(!t.ask("agent-rekey", {{"name", "dev"}}, dev));
+    t.system.judging = [](const Asker&, const Would&) -> Result<void> { return {}; };
+    const auto before = t.said("agent-keys", {{"name", "dev"}})["keys"].get<std::string>(), after = t.said("agent-rekey", {{"name", "dev"}})["keys"].get<std::string>();
+    expect(after.starts_with(before) && after.size() > before.size() && eq(net.others_know, std::vector{me}));
+    expect(eq(t.history("dev"), (Words{"made", "named", "rekeyed"})));
 }};

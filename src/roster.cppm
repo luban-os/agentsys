@@ -139,11 +139,13 @@ Answer Roster::remove(const std::string& name) const {
     const auto r = at_work(name);
     if (!r) return std::unexpected(r.error());
     if (*r) return refused(std::format("agent {}", name), std::format("is at work in run {}", (*r)->id), std::format("luban stop {}", (*r)->id));
-    const auto held = selves_.hold();
+    const auto held    = selves_.hold();
+    const auto subject = selves_.of(name).transform([](const Self& self) { return self.subject(); }).value_or("");
     std::error_code ec;
     fs::remove_all(home_.agent(name), ec);
     if (ec) return refused(std::format("agent {}", name), ec.message());
     selves_.removed(name);
+    if (!subject.empty()) selves_.system().forget_subject(subject);
     // Another of that name begins with none of its standing.
     auto       tracks = read_tracks(read_file(home_.tracks()).value_or(std::nullopt).value_or(""));
     const auto own    = track_of(name, {});

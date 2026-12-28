@@ -49,6 +49,19 @@ UTest Identity__AWordIsChangedAndTheRestStays{"Identity.AWordIsChangedAndTheRest
     expect(!with_said("= x", {.purpose = "y", .in = {}, .when = {}, .tick = {}, .program = {}}).has_value());
 }};
 
+UTest Identity__ItSaysWhoCanGoOnWithIt{"Identity.ItSaysWhoCanGoOnWithIt", tag{"identity"}, clause{"AGENTS-IDENTITY"}, [] {
+    const auto dev = read_identity("dev", "program = [\"omp\"]\nstandby = \"study\"\nlease = \"10m\"\n");
+    expect(fatal(dev.has_value()));
+    expect(dev->standby == Standby{"study", 600s} && dev->description.empty()) << dev->description;
+    expect(eq(to_json(*dev)["standby"].get<std::string>(), "study") && eq(to_json(*dev)["lease"].get<int>(), 600));
+    expect(!read_identity("dev", "")->standby && !read_identity("dev", "standby = \"study\"\n")->standby->lease);
+    for (const auto* wrong : {"lease = \"10m\"\n", "standby = \"study\"\nlease = \"5s\"\n", "standby = 3\n"}) expect(!read_identity("dev", wrong)) << wrong;
+    const auto named = with_said("in = \"branch\"\n", said_in({{"standby", "study"}, {"lease", "2h"}})).value();
+    expect(read_identity("dev", named)->standby == Standby{"study", 7200s});
+    expect(eq(with_said(named, said_in({{"standby", "none"}})).value(), "in = \"branch\"\n")) << "without a standby there is no lease";
+    expect(read_identity("dev", with_said(named, said_in({{"lease", "none"}})).value())->standby == Standby{"study", std::nullopt});
+}};
+
 UTest Body__EachProgramIsToldInItsOwnManner{"Body.EachProgramIsToldInItsOwnManner", tag{"body"}, clause{"AGENTS-BODY"}, [] {
     const Home home {temp_dir() / "luban"};
     FakeSystem system;

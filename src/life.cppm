@@ -59,7 +59,9 @@ Life::Known& Life::known_of(const std::string& agent) {
 
 void Life::saw(std::span<const Run> runs) {
     for (const auto& r : runs) {
-        if (r.who.kind != openas::Kind::agent || r.beside || !is_agent(selves_.home(), r.who.name)) continue;
+        if (r.who.kind != openas::Kind::agent || r.beside) continue;
+        if (const auto it = known_.find(r.who.name); it != known_.end() && it->second.began.contains(r.id) && (r.active || it->second.ended.contains(r.id))) continue;
+        if (!is_agent(selves_.home(), r.who.name)) continue;
         auto& known = known_of(r.who.name);
         if (known.began.insert(r.id).second) static_cast<void>(selves_.add(r.who.name, Entry::Kind::fact, "began", {{"run", r.id}, {"program", called(r.path)}, {"at", r.began}}));
         if (r.active || !known.ended.insert(r.id).second) continue;

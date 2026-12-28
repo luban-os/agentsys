@@ -79,8 +79,10 @@ Result<Start> embodied(const Home& home, System& system, std::string_view name, 
         if (const auto at = word.find("{}"); at != word.npos) word.replace(at, 2, told_of(**identity));
         program.push_back(std::move(word));
     }
-    if (goes_on) program.append_range(manner.again);
-    return Start{.agent = std::string{name}, .arguments = std::move(program), .description = (*identity)->description, .otherwise = (*identity)->otherwise, .work = plain(home.work(name)), .variables = {}};
+    std::vector<std::string> again;
+    if (!manner.again.empty()) again = program, again.append_range(manner.again);
+    return Start{.agent = std::string{name}, .arguments = goes_on && !again.empty() ? again : std::move(program), .description = (*identity)->description, .otherwise = (*identity)->otherwise,
+                 .work = plain(home.work(name)), .variables = {}, .again = std::move(again)};
 }
 
 }  // namespace luban::agentsys

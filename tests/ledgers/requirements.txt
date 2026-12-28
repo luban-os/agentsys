@@ -26,6 +26,16 @@ AGENTS-CONTROL
 # an agent is told what happens by its weight, when it has nothing in hand and nobody is at its terminal, only what cannot
 # wait at once; it looks around by itself, less often while nothing changes
 AGENTS-SENSE
+# an agent that is not there is woken by what its definition says, so often a day at most, and by nothing it may not know of;
+# one that has nothing in hand goes to sleep where the system can go on with it
+AGENTS-WAKE
+# what an agent makes of others is its own: how far it goes with each follows what was kept, within what its owner lets
+AGENTS-RELATIONS
+# with a network agents agree with others by signed statements: what binds is judged, what was said is content, and one that is
+# not known wakes nobody; without a network all else is as with one
+AGENTS-NETWORK
+# where the system keeps keys an agent has a name to sign by, one of openself 0.1 as well, and nothing that was written changes
+AGENTS-NAME
 # whoever says something to an agent is named, and nobody is interrupted
 AGENTS-TELL
 # whoever's system it is sees what they should know, once, and what was done that cannot be taken back
