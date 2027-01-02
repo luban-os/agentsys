@@ -11,7 +11,7 @@ export namespace luban::agentsys {
 
 class Notices {
 public:
-    Notices(Home home, System& system) : file_(home.root / "notices.json"), system_(system) {}
+    Notices(Home home, System& system) : file_(home.notices()), system_(system) {}
 
     // In the words of whoever says it, one line.
     Result<void> said(const std::string& from, std::string_view text);

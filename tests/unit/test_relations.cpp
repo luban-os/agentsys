@@ -65,6 +65,12 @@ UTest Relations__AreKeptAndToldToNobodyElse{"Relations.AreKeptAndToldToNobodyEls
     expect(all.forget("dev", "ada").has_value() && !all.forget("dev", "ada").has_value() && !all.one("dev", "ada").value());
     // The owner's are the system's own, apart from everybody's; a file that does not read is not written over.
     expect(all.say({}, name('a'), {{"called", "ada"}}).has_value() && fs::exists(home.root / "relations.json"));
+    // They may be kept apart from the agents, with all else that is written for all of them; an agent's own stay with it.
+    auto apart = home;
+    apart.state = home.root / "state";
+    expect(Relations{apart}.say({}, name('b'), {{"called", "ben"}}).has_value() && fs::exists(apart.state / "relations.json") && !read_file(home.relations({})).value()->contains("ben"));
+    for (const auto& one : {apart.memory({}), apart.tracks(), apart.notices()}) expect(eq(one.parent_path().string(), apart.state.string()));
+    expect(eq(apart.relations("dev").string(), home.relations("dev").string()) && eq(apart.skills({}).string(), home.skills({}).string()));
     expect(write_file(home.relations("dev"), "{\"relations\": [{\"name\": \"x\"}]}").has_value());
     expect(!all.say("dev", name('a'), Json::object()).has_value() && read_file(home.relations("dev")).value()->contains("\"x\""));
 }};
