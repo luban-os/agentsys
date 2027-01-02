@@ -47,7 +47,7 @@ std::vector<std::string> Experience::known(const std::string& agent, RunId run, 
     std::vector<std::string> out;
     for (const auto& e : events | std::views::take(3)) {
         if (!e.kind.contains("failed") && !e.kind.contains("lost") && !e.kind.contains("little")) continue;
-        const auto which = print_of(e.kind, e.place, {}, e.what);
+        const auto which = e.problem.empty() ? print_of(e.kind, e.place, {}, e.what) : e.problem;
         const auto said  = books.ask("met", {{"who", agent}, {"print", which}, {"what", e.what}});
         if (!said) continue;
         hear_how_it_went(agent);    // the same problem again is an answer to what was done about it

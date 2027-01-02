@@ -93,6 +93,7 @@ struct Event {
     std::string   place;           // `runs/12`
     std::string   what;            // in a line
     std::uint32_t times { 1 };
+    std::string   problem;         // the print of the problem it is, where the system knows that better than its words say: of a crash, by where it was
 };
 struct Happened {
     std::uint64_t      last { 0 };    // the number of the last there is
