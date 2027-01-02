@@ -119,6 +119,15 @@ UTest Practice__OneIsSharedWithoutSecretsAndGoneIsSaid{"Practice.OneIsSharedWith
     expect(eq((*list)["skills"].size(), 1uz));
 }};
 
+// The system knows a crash by where it was, whatever the run and its arguments; of the rest the words say which problem it is.
+UTest Experience__AProblemTheSystemNamesIsThat{"Experience.AProblemTheSystemNamesIsThat", tag{"self"}, clause{"AGENTS-LEARNING"}, [] {
+    Agent      a;
+    const auto known = [&](std::string what, std::string problem) { return a.experience.known("dev", 3, std::vector<Event>{{.id = 1, .weight = Weight::soon, .kind = "run failed", .place = "runs/7", .what = std::move(what), .problem = std::move(problem)}}).at(0); };
+    expect(known("run 7 (app one) failed", "problem-00000000abcd").contains("problem-00000000abcd, it is new"));
+    static_cast<void>(a.experience.rested("dev"));
+    expect(known("run 9 (app two --again) failed", "problem-00000000abcd").contains("met 1 time before") && known("run 9 (app two --again) failed", "problem-00000000abce").contains("it is new"));
+}};
+
 UTest Experience__AProblemMetAgainIsKnownAndASkillRisesByWhatHappens{"Experience.AProblemMetAgainIsKnownAndASkillRisesByWhatHappens", tag{"self"}, clause{"AGENTS-LEARNING"}, [] {
     Agent                    a;
     const std::vector<Event> events {{.id = 1, .weight = Weight::soon, .kind = "run failed", .place = "runs/7", .what = "make stopped: no room left"}};
